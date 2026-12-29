@@ -1,0 +1,14 @@
+# Nada da empresa entra no repositorio, so o programa.
+node_modules/
+dados/
+dados-exemplo/
+copias/
+runtime/
+*.db
+*.db-shm
+*.db-wal
+*.xlsx
+*.csv
+*.log
+.env
+.claude/

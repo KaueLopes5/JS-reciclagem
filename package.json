@@ -1,0 +1,13 @@
+{
+  "name": "js-reciclagem",
+  "version": "1.0.0",
+  "description": "Sistema de controle da JS Reciclagem: compras, vendas, caixa, funcionários, agenda e assistente local.",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning servidor/index.js",
+    "exemplo": "node --disable-warning=ExperimentalWarning ferramentas/exemplo.js",
+    "test": "node --disable-warning=ExperimentalWarning --test \"testes/*.test.js\""
+  }
+}
