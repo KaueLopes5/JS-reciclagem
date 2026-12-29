@@ -25,6 +25,7 @@ const DESENHOS = {
   grafico: 'M4 4v16h16M8 16v-4M12 16V8M16 16v-6', conversa: 'M4 5h16v11H10l-5 4v-4H4zM8.500 10.500h.01M12 10.500h.01M15.500 10.500h.01', ajustes: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 9.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5M9 19.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5',
   mais: 'M12 5v14M5 12h14', fechar: 'M6 6l12 12M18 6L6 18', certo: 'M5 12.500l4.500 4.500L19 7.500', seta: 'M5 12h14M13 6l6 6-6 6', volta: 'M19 12H5M11 6l-6 6 6 6', entra: 'M12 4v13M6 11l6 6 6-6M5 21h14', sai: 'M12 20V7M6 13l6-6 6 6M5 3h14',
   lapis: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3', lixo: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5', sino: 'M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4', imprimir: 'M7 8V3h10v5M7 17H4V8h16v9h-3M7 14h10v7H7z', zap: 'M4 20l1.200-4A8 8 0 1 1 8.500 19zM9 9c0 3.500 2.500 6 6 6', baixar: 'M12 4v11M7 11l5 5 5-5M4 20h16',
+  microfone: 'M12 14.500a3 3 0 0 0 3-3v-5a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3M6 11a6 6 0 0 0 12 0M12 17v4M9 21h6', parar: 'M7.500 7.500h9v9h-9z', camera: 'M4 8h3.500L9 5.500h6L16.500 8H20v11H4zM12 16.500a3.200 3.200 0 1 0 0-6.400 3.200 3.200 0 0 0 0 6.400', som: 'M4 10v4h3.500L12 18V6L7.500 10zM15.500 9a4 4 0 0 1 0 6M18 6.500a7.500 7.500 0 0 1 0 11',
   fixar: 'M9 3h6l-1 6 3 3v2H7v-2l3-3zM12 14v7', escreve: 'M4 6h16M4 11h16M4 16h9', menu: 'M4 7h16M4 12h16M4 17h16', pessoa: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4.500 21c0-4.500 3.500-7 7.500-7s7.500 2.500 7.500 7',
 };
 export function icone(nome) {
@@ -58,7 +59,8 @@ export const etiquetaData = (data) => h(`span.etiqueta${data < hoje() ? '.atraso
 
 // ---------- Recados e janelas ----------
 let recados;
-export function recado(texto, { erro = false, acao, aoClicar } = {}) {
+/** fica: não some sozinho. Quem chamou tira com a função devolvida. */
+export function recado(texto, { erro = false, acao, aoClicar, fica = false } = {}) {
   recados ??= h('div.recados', { popover: 'manual', role: 'status', 'aria-live': 'polite' });
   // Vai para dentro da janela aberta, senão ficaria atrás dela.
   const dono = [...document.querySelectorAll('dialog[open]')].at(-1) ?? document.body;
@@ -67,7 +69,8 @@ export function recado(texto, { erro = false, acao, aoClicar } = {}) {
   recados.append(el);
   try { recados.hidePopover(); } catch { /* ainda não estava aberto */ }
   try { recados.showPopover(); } catch { /* navegador antigo: aparece mesmo assim */ }
-  setTimeout(() => el.remove(), erro || acao ? 7000 : 3500);
+  if (!fica) setTimeout(() => el.remove(), erro || acao ? 7000 : 3500);
+  return () => el.remove();
 }
 
 /** Abre uma janela. conteudo recebe a função fechar. */

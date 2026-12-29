@@ -1,12 +1,15 @@
 // O assistente: junta os números do sistema e, se o Ollama estiver ligado, escreve a resposta.
-// Tudo roda neste computador. Nenhum dado vai para a internet.
+// Sem o Groq (que é opcional), tudo roda neste computador e nada vai para a internet.
 import { todos, um, rodar, lerConfig } from './banco.js';
-import { Aviso, hoje, agora, somarDias, somarMeses, inicioDoMes, fimDoMes, diaDaSemana, dataBr, semAcento, DIAS } from './util.js';
-import { interpretar, acharNome, adivinharCategoria } from './interpretar.js';
+import { Aviso, hoje, agora, somarDias, somarMeses, inicioDoMes, fimDoMes, diaDaSemana, diasEntre, noMes, dataBr, semAcento, DIAS } from './util.js';
+import { interpretar, acharNome, adivinharCategoria, ehPergunta } from './interpretar.js';
 import { emCaixa, totais, lancamentos, idCategoria } from './financeiro.js';
 import { funcionarios } from './funcionarios.js';
 import { materiais, contatos, precos } from './cadastros.js';
 import { pendencias } from './painel.js';
+import { periodos, juntar, lerConsulta, consultar } from './consultas.js';
+import * as groq from './groq.js';
+import * as ajuda from './ajuda.js';
 import { dinheiro, preco as emPreco, quantidade } from '../publico/js/numeros.js';
 
 const OLLAMA = process.env.JS_OLLAMA ?? 'http://127.0.0.1:11434';
@@ -21,9 +24,9 @@ export async function estado() {
     if (!r.ok) throw new Error();
     const nomes = (await r.json()).models.map((m) => m.name);
     const modelo = modeloEscolhido();
-    return { ligado: true, modelo, pronto: nomes.includes(modelo) || nomes.includes(`${modelo}:latest`), modelos: nomes };
+    return { ligado: true, groq: groq.ligado(), modelo, pronto: nomes.includes(modelo) || nomes.includes(`${modelo}:latest`), modelos: nomes };
   } catch {
-    return { ligado: false, modelo: modeloEscolhido(), pronto: false, modelos: [] };
+    return { ligado: false, groq: groq.ligado(), modelo: modeloEscolhido(), pronto: false, modelos: [] };
   }
 }
 
@@ -51,30 +54,6 @@ export async function* baixarModelo(nome, sinal) {
 }
 
 // ---------- Números que o assistente pode usar ----------
-
-function periodos(t) {
-  const h = hoje();
-  const mes = inicioDoMes(h);
-  const semana = somarDias(h, -((diaDaSemana(h) + 6) % 7));
-  const lista = [];
-  const por = (re, nome, de, ate) => { if (re.test(t)) lista.push({ nome, de, ate }); };
-  por(/\bhoje\b/, 'Hoje', h, h);
-  por(/\bontem\b/, 'Ontem', somarDias(h, -1), somarDias(h, -1));
-  por(/\bsemana passada\b/, 'Semana passada', somarDias(semana, -7), somarDias(semana, -1));
-  por(/\b(esta|essa|nesta|nessa|da|na) semana\b(?! passada)/, 'Esta semana', semana, h);
-  por(/\bmes passado\b/, 'Mês passado', somarMeses(mes, -1), fimDoMes(somarMeses(mes, -1)));
-  por(/\b(este|esse|neste|nesse|do|no) mes\b(?! passado)/, 'Este mês', mes, h);
-  por(/\bano passado\b/, 'Ano passado', `${Number(h.slice(0, 4)) - 1}-01-01`, `${Number(h.slice(0, 4)) - 1}-12-31`);
-  por(/\b(este|esse|neste|nesse|do|no) ano\b(?! passado)/, 'Este ano', `${h.slice(0, 4)}-01-01`, h);
-  ['janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'].forEach((nome, i) => {
-    if (new RegExp(`\\b${nome}\\b`).test(t)) {
-      const ano = Number(h.slice(0, 4)) - (i + 1 > Number(h.slice(5, 7)) ? 1 : 0);
-      const de = `${ano}-${String(i + 1).padStart(2, '0')}-01`;
-      lista.push({ nome: `${nome} de ${ano}`, de, ate: fimDoMes(de) });
-    }
-  });
-  return lista;
-}
 
 const doPrazo = (l) => `${l.contato ?? l.descricao}: ${dinheiro(l.valor)}, ${l.vencimento < hoje() ? 'venceu' : 'vence'} em ${dataBr(l.vencimento)}`;
 const somaDe = (lista) => dinheiro(lista.reduce((s, l) => s + l.valor, 0));
@@ -195,14 +174,21 @@ export function fatos(pergunta, sempre = false) {
 
 const contexto = () => ({
   hoje: hoje(),
-  contatos: todos('SELECT id, nome FROM contatos WHERE ativo=1'),
+  contatos: todos('SELECT id, nome, tipo FROM contatos WHERE ativo=1'),
   materiais: todos('SELECT id, nome, unidade FROM materiais WHERE ativo=1'),
   funcionarios: todos('SELECT id, nome FROM funcionarios WHERE ativo=1'),
+  // Para "coloca o cobre a 38 pra ele", logo depois de cadastrar o cliente.
+  ultimo: um('SELECT id, nome, tipo FROM contatos WHERE ativo=1 AND criado_em >= ? ORDER BY id DESC LIMIT 1', `${hoje()} 00:00:00`),
 });
 
 /** Preenche preço, categoria e acha conta em aberto que pode ser a mesma coisa. */
 function completar(p) {
   const d = p.dados;
+  p.falta ??= [];
+  if (p.tipo === 'varios') d.itens.forEach(completar);
+  if (p.tipo === 'preco') {
+    for (const i of d.itens) if (i.material_id && d.operacao) Object.assign(i, { atual: precos.valer(d.contato_id, i.material_id, d.operacao).preco || null });
+  }
   if ((p.tipo === 'compra' || p.tipo === 'venda') && d.material_id && !d.preco) {
     const v = precos.valer(d.contato_id, d.material_id, p.tipo);
     d.preco = v.preco || null;
@@ -223,6 +209,15 @@ function completar(p) {
   return p;
 }
 
+/** Frase com mais de um assunto: as regras pegam só um deles, então a IA entende melhor. */
+const JUNTA_ASSUNTOS = /(?:[,;.]| e)(?: (?:e|tambem|depois|ai|eu|hoje|ontem|amanha))* (?:paguei|gastei|recebi|comprei|vendi|dei|devo|cadastr\w+|coloc\w+|coloqu\w+|anot\w+|marc\w+|lembr\w+|me lembr\w+|tenho|amanha|ontem|outr[oa]|mais (?:um|uma|\d))\b/;
+const composta = (texto) => !ehPergunta(texto) && (texto.trim().split(/\s+/).length > 16 || JUNTA_ASSUNTOS.test(semAcento(texto)));
+/** Para a barra de cima: null manda a frase para a tela do assistente. */
+export const entenderNaHora = (texto) => {
+  const p = entender(texto);
+  return p && p.tipo !== 'varios' && groq.ligado() && composta(String(texto)) ? null : p;
+};
+
 /** Só as regras, sem IA: resposta na hora. */
 export function entender(texto) {
   const p = interpretar(String(texto ?? '').slice(0, 500), contexto());
@@ -232,8 +227,29 @@ export function entender(texto) {
 // ---------- Respostas prontas ----------
 // Pergunta de número é respondida com a conta do sistema, na hora. A IA não faz conta.
 
-const juntar = (lista) => (lista.length < 2 ? lista.join('') : `${lista.slice(0, -1).join(', ')} e ${lista.at(-1)}`);
 const minusculo = (s) => s[0].toLowerCase() + s.slice(1);
+
+/** De que dia é a pergunta sobre a agenda. Sem dia, são os próximos 7. */
+function diaDaAgenda(t) {
+  const h = hoje();
+  const umDia = (data, nome) => ({ de: data, ate: data, nome });
+  if (/\bdepois de amanha\b/.test(t)) return umDia(somarDias(h, 2), 'Para depois de amanhã');
+  if (/\bamanha\b/.test(t)) return umDia(somarDias(h, 1), 'Para amanhã');
+  if (/\bhoje\b/.test(t)) return umDia(h, 'Para hoje');
+  if (/\bsemana que vem\b/.test(t)) {
+    const segunda = somarDias(h, ((8 - diaDaSemana(h)) % 7) || 7);
+    return { de: segunda, ate: somarDias(segunda, 6), nome: 'Na semana que vem' };
+  }
+  const i = DIAS.findIndex((d) => new RegExp(`\\b${semAcento(d).replace('-feira', '')}\\b`).test(t));
+  if (i >= 0) { const data = somarDias(h, (i - diaDaSemana(h) + 7) % 7); return umDia(data, `Para ${DIAS[i]}, ${dataBr(data).slice(0, 5)}`); }
+  const dia = /\bdia (\d{1,2})\b/.exec(t);
+  if (dia && Number(dia[1]) >= 1 && Number(dia[1]) <= 31) {
+    const [a, m, d] = h.split('-').map(Number);
+    const data = noMes(a, Number(dia[1]) < d ? m + 1 : m, Number(dia[1]));
+    return umDia(data, `Para o dia ${dataBr(data).slice(0, 5)}`);
+  }
+  return { de: h, ate: somarDias(h, /\bmes\b/.test(t) ? 30 : 7), nome: /\bmes\b/.test(t) ? 'Nos próximos 30 dias' : 'Nos próximos 7 dias' };
+}
 
 export function responderDireto(pergunta) {
   const t = semAcento(pergunta).trim();
@@ -266,6 +282,12 @@ export function responderDireto(pergunta) {
     if (f.tipo_pagamento === 'diaria') partes.push(`São ${quantidade(f.diarias)} dias em aberto, a ${dinheiro(f.valor)} por dia.`);
     if (f.vales) partes.push(`Já tirei ${dinheiro(f.vales)} de vale.`);
     return partes.join(' ');
+  }
+
+  if (!funcionario) {
+    const categoria = adivinharCategoria(t, 'saida');
+    const consulta = lerConsulta(t, { contato, material: materialAchado, categoria: categoria === 'outra_saida' ? null : categoria });
+    if (consulta) return consultar(consulta);
   }
 
   if (materialAchado) {
@@ -304,17 +326,30 @@ export function responderDireto(pergunta) {
   }
   if (contato || materialAchado || funcionario) return null;
 
+  if (pede(/\b(funcionarios?|equipe|salarios?|folha|pessoal da empresa)\b/)) {
+    const l = funcionarios.listar();
+    if (!l.length) return 'Ainda não tem funcionário cadastrado.';
+    if (pede(/\b(gast\w+|pague[i]?|saiu|custou|foi)\b/)) {
+      return (quando.length ? quando : [{ nome: 'Este mês', de: inicioDoMes(h), ate: h }]).map((p) => {
+        const s = um("SELECT COALESCE(SUM(l.valor),0) AS v FROM lancamentos l JOIN categorias c ON c.id=l.categoria_id WHERE c.chave='funcionarios' AND l.pago_em BETWEEN ? AND ?", p.de, p.ate).v;
+        return `${p.nome}, você gastou ${dinheiro(s)} com funcionários, contando pagamentos e vales.`;
+      }).join('\n');
+    }
+    const falta = l.reduce((s, f) => s + Math.max(f.a_pagar, 0), 0);
+    return `Você tem ${l.length} funcionário${l.length === 1 ? '' : 's'}. ${falta ? `Falta pagar ${dinheiro(falta)} no total:` : 'Não falta pagar nada agora:'}\n${l.map((f) => `• ${f.nome}${f.funcao ? `, ${f.funcao.toLowerCase()}` : ''}: ${f.a_pagar > 0 ? `${dinheiro(f.a_pagar)}${f.proximo_pagamento ? ` em ${dataBr(f.proximo_pagamento)}` : ''}` : 'em dia'}`).join('\n')}`;
+  }
+
   const contas = (tipo, ate) => lancamentos.listar({ situacao: 'aberto', tipo, ate });
   const itens = (l) => l.slice(0, 15).map((x) => `• ${doPrazo(x)}`).join('\n') + (l.length > 15 ? `\n• e mais ${l.length - 15}` : '');
   if (pede(/\b(me deve\w*|(para|pra|a|tenho que|falta) receber|devendo|fiado)\b/) && !pede(/\b(estou|to|eu) devendo\b/)) {
     const l = contas('entrada');
     return l.length ? `Tem ${somaDe(l)} para receber:\n${itens(l)}` : 'Ninguém está devendo para você no sistema.';
   }
-  if (pede(/\b(devo|devendo|(tenho|falta|contas?|preciso|para|pra|a) (que |para |pra |a )?pagar|contas?|vence\w*|atrasad\w+)\b/)) {
+  if (pede(/\b(devo|devendo|(tenho|falta|contas?|preciso|para|pra|a) (que |para |pra |a )?pagar|(?<!\b(?:na|em|minha|nossa|da minha|na minha) )contas?|vence\w*|atrasad\w+)\b/) && !pede(/\b(quanto (eu )?(paguei|gastei)|saldo)\b/)) {
     const l = contas('saida', pede(/\b(hoje)\b/) ? h : pede(/\bsemana\b/) ? somarDias(h, 7) : somarDias(h, 40));
     return l.length ? `Tem ${somaDe(l)} em contas para pagar:\n${itens(l)}` : 'Nenhuma conta para pagar em aberto.';
   }
-  if (pede(/\b(caixa|saldo)\b/) || pede(/^quanto (eu )?tenho( de dinheiro| em dinheiro| agora| hoje)?\??$/)) return `Tem ${dinheiro(emCaixa())} em caixa agora.`;
+  if (pede(/\b(caixa|saldo)\b/) || pede(/^(quanto|qual)( e)?( que)?( eu)?( ja)? (tenho|tem|temos|sobrou|ficou)( de dinheiro| em dinheiro)?( (na|em) (minha |nossa )?conta| no banco| guardado)?( agora| hoje| ai)*\W*$/) || pede(/\b(tenho|tem|temos) (de |em )?(dinheiro )?(na (minha |nossa )?conta|no banco)\b/)) return `Tem ${dinheiro(emCaixa())} em caixa agora.`;
 
   if (pede(/\b(sobr\w+|lucr\w+|faltou|entrou|receb\w+|fatur\w+|ganh\w+|gast\w+|saiu|pague[i]?|foi o (mes|dia|ano)|foi a semana|resumo|movimento|vend[ie]\w*|compr[ae]\w*)\b/)) {
     return (quando.length ? quando : [{ nome: 'Este mês', de: inicioDoMes(h), ate: h }]).map((p) => {
@@ -341,12 +376,12 @@ export function responderDireto(pergunta) {
     const l = materiais.listar().filter((m) => m.preco_compra > 0);
     if (l.length) return `Você paga:\n${l.map((m) => `• ${m.nome}: ${emPreco(m.preco_compra)} por ${m.unidade}`).join('\n')}`;
   }
-  if (pede(/\b(fazer|agenda|lembrete\w*|tarefa\w*|compromisso\w*|esquec\w+|pendente\w*|pendencia\w*|urgente\w*)\b/)) {
-    const amanha = pede(/\bamanha\b/) ? somarDias(h, 1) : null;
-    const l = pendencias(pede(/\bhoje\b/) ? 0 : amanha ? 1 : 7).filter((x) => !amanha || x.data === amanha);
+  if (pede(/\b(fazer|agenda|lembrete\w*|tarefa\w*|compromisso\w*|esquec\w+|pendente\w*|pendencia\w*|urgente\w*|cargas?|coletas?|entregas?|visitas?|reuniao|reunioes|marcad\w+|o que (que )?(eu )?(tenho|tem|vou ter))\b/)) {
+    const d = diaDaAgenda(t);
+    const l = pendencias(diasEntre(h, d.ate)).filter((x) => x.data <= d.ate && (x.data >= d.de || d.de === h));
     const verbo = { pagar: 'pagar ', receber: 'receber de ', funcionario: 'pagar ', tarefa: '' };
-    const linha = (x) => `• ${x.faltam < 0 ? `Atrasado desde ${dataBr(x.data)}` : x.faltam === 0 ? 'Hoje' : x.faltam === 1 ? 'Amanhã' : dataBr(x.data)}${x.hora ? ` às ${x.hora}` : ''}: ${verbo[x.tipo]}${x.titulo}${x.valor ? `, ${dinheiro(x.valor)}` : ''}`;
-    return l.length ? `${amanha ? 'Para amanhã' : pede(/\bhoje\b/) ? 'Para hoje' : 'Nos próximos 7 dias'}:\n${l.map(linha).join('\n')}` : 'Não tem nada marcado.';
+    const linha = (x) => `• ${d.de === d.ate && x.faltam >= 0 ? '' : `${x.faltam < 0 ? `Atrasado desde ${dataBr(x.data)}` : x.faltam === 0 ? 'Hoje' : x.faltam === 1 ? 'Amanhã' : dataBr(x.data)}`}${x.hora ? `${d.de === d.ate && x.faltam >= 0 ? 'Às' : ' às'} ${x.hora}` : ''}${(d.de !== d.ate || x.faltam < 0 || x.hora) ? ': ' : ''}${verbo[x.tipo]}${x.titulo}${x.valor ? `, ${dinheiro(x.valor)}` : ''}`;
+    return l.length ? `${d.nome}:\n${l.map(linha).join('\n')}` : `Não tem nada marcado ${minusculo(d.nome)}.`;
   }
   const palavras = t.split(/[^a-z0-9]+/).filter((p) => p.length > 3 && !/^(onde|esta|cade|qual|quais|quanto|quem|anotei|nota|notas|caderno|como|quando|tenho|minha|sobre)$/.test(p));
   const notas = palavras.length ? todos('SELECT texto FROM notas ORDER BY fixada DESC, mudado_em DESC').filter((n) => palavras.some((p) => semAcento(n.texto).includes(p))).slice(0, 3) : [];
@@ -407,18 +442,39 @@ export async function* conversar(texto, sinal) {
   if (!pergunta) throw new Aviso('Escreva alguma coisa.');
 
   const proposta = entender(pergunta);
-  if (proposta) { yield { proposta }; return; }
+  const comGroq = groq.ligado();
+  if (proposta && !(comGroq && proposta.tipo !== 'varios' && composta(pergunta))) { yield { proposta }; return; }
 
-  const direta = responderDireto(pergunta);
-  if (direta) {
+  const responder = function* (texto) {
     guardar('user', pergunta);
-    guardar('assistant', direta);
-    yield { texto: direta };
-    return;
-  }
+    guardar('assistant', texto);
+    yield { texto };
+  };
+  const direta = proposta ? null : responderDireto(pergunta);
+  if (direta) { yield* responder(direta); return; }
 
   // Sem as recusas: o modelo pequeno copia a frase delas.
-  const anteriores = todos('SELECT papel, texto FROM mensagens WHERE texto <> ? ORDER BY id DESC LIMIT 4', SEM_RESPOSTA).reverse();
+  const anteriores = todos('SELECT papel, texto FROM mensagens WHERE texto NOT LIKE ? ORDER BY id DESC LIMIT 4', `%${SEM_RESPOSTA.slice(-45)}`).reverse();
+
+  let problema = '';
+  if (comGroq) {
+    yield { pensando: true, internet: true };
+    try {
+      const f = fatos(pergunta);
+      const r = await ajuda.pensar(pergunta, { fatos: f, anteriores, dono: um('SELECT nome FROM usuario')?.nome, sinal });
+      if (r.proposta) { yield { proposta: completar(r.proposta) }; return; }
+      const pronta = r.consulta ? consultar(r.consulta) : r.pronta ? responderDireto(r.pronta) : null;
+      if (pronta) { yield* responder(pronta); return; }
+      const fontes = [pergunta, hoje(), dataBr(hoje()), Number(hoje().slice(0, 4)) + 1, ...f.map((x) => `${x.titulo} ${x.texto}`), ...anteriores.map((m) => m.texto)].join('\n');
+      if (r.resposta && numerosConferem(r.resposta, fontes)) { yield* responder(r.resposta); return; }
+    } catch (e) {
+      if (sinal?.aborted) return;
+      if (!(e instanceof Aviso)) console.error('groq:', e.message);
+      problema = e instanceof Aviso ? `${e.message} ` : '';
+    }
+    // Sem internet ou no limite: vale o que as regras entenderam.
+    if (proposta) { yield { proposta }; return; }
+  }
   const ia = await estado();
   // Pergunta que não é sobre a empresa vai sem números: a IA misturava a agenda no meio da resposta.
   let f = fatos(pergunta, !ia.pronto);
@@ -445,7 +501,7 @@ export async function* conversar(texto, sinal) {
   }
   if (!resposta) {
     if (!f.length) yield { fatos: f = fatos(pergunta, true) };
-    resposta = SEM_RESPOSTA;
+    resposta = problema + SEM_RESPOSTA;
   }
   yield { texto: resposta };
   guardar('assistant', resposta, f);

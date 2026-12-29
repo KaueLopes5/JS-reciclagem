@@ -2,7 +2,7 @@
 
 Sistema para cuidar da empresa de reciclagem: o que entrou, o que saiu, quem deve, quem precisa receber e o que não pode esquecer.
 
-Roda no próprio computador, sem mensalidade. Os dados da empresa não vão para a internet nem para este site: aqui fica só o programa.
+Roda no próprio computador, sem mensalidade. Os dados da empresa ficam nele e não vêm para este site: aqui fica só o programa. Nada vai para a internet, a não ser que você ligue a voz e a foto (veja abaixo).
 
 ![Painel](docs/painel.jpg)
 
@@ -62,6 +62,12 @@ Em **Configurações > Usar no celular**, ligue a opção e abra no celular o en
 Usa o [Ollama](https://ollama.com), gratuito, que roda dentro do computador. Pede uns 4 GB de download e pelo menos 8 GB de memória.
 
 Os valores vêm sempre direto do sistema. Na conversa livre, a inteligência artificial pode errar, então não use a resposta dela como certeza. Sem o Ollama, todo o resto funciona igual, inclusive registrar escrevendo.
+
+## Voz e foto de tabela de preços (opcional)
+
+Para falar com o sistema e mandar foto de tabela de preços, ele usa o [Groq](https://console.groq.com/keys), um serviço da internet com uso grátis até um limite por dia. Vem desligado. Para ligar, crie uma chave no site e cole em **Configurações > Assistente**.
+
+Com ele ligado, vão para o Groq: o áudio do microfone, as fotos e as frases e perguntas mais difíceis, junto com os nomes de clientes, materiais e funcionários e os números que a resposta precisar. A chave fica só neste computador, fora das cópias de segurança. Tudo que ele entende aparece na tela para confirmar antes de guardar.
 
 ## Atualizar, senha e desinstalar
 

@@ -3,6 +3,8 @@ import { api, quandoSair } from './api.js';
 import { usarDesenho, recarregar, irPara } from './rota.js';
 import { h, icone, campo, marcar, lerForm, botaoSalvar, recado, vazio, botao } from './ui.js';
 import { mostrarProposta } from './formularios.js';
+import { botaoDeVoz, calar } from './voz.js';
+import { botaoDeFoto } from './foto.js';
 import { telaPainel } from './telas/painel.js';
 import { telaNegocios } from './telas/negocios.js';
 import { telaDinheiro } from './telas/dinheiro.js';
@@ -50,16 +52,16 @@ async function desenhar(mesmaTela) {
 
 function barraDeComando() {
   const entrada = h('input', { placeholder: 'Conte o que aconteceu: "paguei 150 de luz"', 'aria-label': 'Escreva o que aconteceu ou faça uma pergunta', autocomplete: 'off', maxlength: 500 });
-  return h('form.comando.geral.nao-imprime', { onsubmit: async (e) => {
-    e.preventDefault();
-    const texto = entrada.value.trim();
+  const mandar = async (texto, voz) => {
     if (!texto) return;
     try {
       const { proposta } = await api.criar('assistente/entender', { texto });
       entrada.value = '';
-      if (proposta) mostrarProposta(proposta); else { perguntarDepois(texto); irPara('assistente'); }
+      if (proposta) mostrarProposta(proposta, { voz }); else { perguntarDepois(texto, voz); irPara('assistente'); }
     } catch (erro) { recado(erro.message, { erro: true }); }
-  } }, icone('escreve'), entrada, h('button', { type: 'submit', 'aria-label': 'Enviar' }, icone('seta')));
+  };
+  return h('form.comando.geral.nao-imprime', { onsubmit: (e) => { e.preventDefault(); calar(); mandar(entrada.value.trim(), false); } },
+    icone('escreve'), entrada, h('div.botoes', {}, botaoDeFoto(), botaoDeVoz(entrada, (texto) => { entrada.value = texto; mandar(texto, true); }), h('button', { type: 'submit', 'aria-label': 'Enviar' }, icone('seta'))));
 }
 
 function casca() {

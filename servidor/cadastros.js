@@ -153,6 +153,27 @@ export const precos = {
            FROM precos_especiais p JOIN materiais m ON m.id = p.material_id
            WHERE p.contato_id = ? AND m.ativo = 1 ORDER BY m.nome COLLATE NOCASE`, id),
 
+  /**
+   * Vários preços de uma vez (falando ou lendo uma foto). Sem cliente, muda o preço normal.
+   * Cliente e material que ainda não existem são cadastrados junto; se algo der errado, nada é gravado.
+   */
+  lote(d) {
+    const operacao = ler.opcao(d.operacao, 'Operação', ['compra', 'venda']);
+    if (!Array.isArray(d.itens) || !d.itens.length || d.itens.length > 300) throw new Aviso('Coloque pelo menos um preço.');
+    return transacao(() => {
+      let contato = ler.id(d.contato_id, 'cliente');
+      if (!contato && d.contato_novo) contato = contatos.salvar({ tipo: operacao === 'compra' ? 'fornecedor' : 'comprador', ...d.contato_novo }).id;
+      for (const i of d.itens) {
+        const preco = ler.numero(i.preco, `preço de ${i.nome || 'material'}`, { aceitaZero: false });
+        const coluna = operacao === 'compra' ? 'preco_compra' : 'preco_venda';
+        const material = ler.id(i.material_id, 'material') ?? materiais.salvar({ nome: i.nome, unidade: i.unidade ?? 'kg', [coluna]: contato ? 0 : preco }).id;
+        if (contato) precos.combinar({ contato_id: contato, material_id: material, operacao, preco });
+        else if (!rodar(`UPDATE materiais SET ${coluna}=? WHERE id=?`, preco, material).mudou) throw new Aviso('Material não encontrado.', 404);
+      }
+      return { contato_id: contato, quantos: d.itens.length };
+    });
+  },
+
   /** preco null apaga o combinado e volta para o normal. */
   combinar(d) {
     const contato = ler.id(d.contato_id, 'cliente', { obrigatorio: true });

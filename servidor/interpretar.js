@@ -43,7 +43,7 @@ class Frase {
     return m;
   }
   resto() {
-    const s = Array.from(this.original, (c, i) => (this.livre[i] ? c : ' ')).join('').replace(/[.,;:!]+(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim();
+    const s = Array.from(this.original, (c, i) => (this.livre[i] ? c : ' ')).join('').replace(/[.,;:!?]+(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim();
     const p = s.split(' ').filter(Boolean);
     while (p.length && PALAVRAS_FRACAS.has(semAcento(p[0]))) p.shift();
     while (p.length && PALAVRAS_FRACAS.has(semAcento(p.at(-1)))) p.pop();
@@ -54,21 +54,59 @@ class Frase {
 
 const POR_EXTENSO = { um: 1, uma: 1, dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9, dez: 10, onze: 11, doze: 12, treze: 13, quatorze: 14, catorze: 14, quinze: 15, dezesseis: 16, dezessete: 17, dezoito: 18, dezenove: 19, vinte: 20, trinta: 30, quarenta: 40, cinquenta: 50, sessenta: 60, setenta: 70, oitenta: 80, noventa: 90, cem: 100, cento: 100, duzentos: 200, trezentos: 300, quatrocentos: 400, quinhentos: 500, seiscentos: 600, setecentos: 700, oitocentos: 800, novecentos: 900 };
 const PALAVRA_NUM = `(?:${Object.keys(POR_EXTENSO).join('|')}|mil)`;
+/** "trinta e oito" -> 38. Com dinheiro, "seis e cinquenta" -> 6,50 (56 seria "cinquenta e seis"). */
+function lerExtenso(texto, dinheiro) {
+  let total = 0;
+  let parte = 0;
+  let anterior = 1000;
+  let centavosFalados = null;
+  for (const p of texto.split(/ e | /)) {
+    const v = p === 'mil' ? 1000 : POR_EXTENSO[p];
+    if (centavosFalados !== null) centavosFalados += v;
+    else if (dinheiro && v >= 10 && v < 100 && anterior < 100) centavosFalados = v;
+    else if (v === 1000) { total += (parte || 1) * 1000; parte = 0; } else parte += v;
+    anterior = v;
+  }
+  return centavosFalados === null ? String(total + parte) : `${total + parte},${String(centavosFalados).padStart(2, '0')}`;
+}
 /** "cento e cinquenta reais" -> "150 reais". Só troca quando depois vem dinheiro ou peso. */
 export function numerosEmAlgarismos(texto) {
   const original = String(texto).normalize('NFC');
   const t = semAcento(original);
-  const re = new RegExp(`\\b${PALAVRA_NUM}(?:(?: e | )${PALAVRA_NUM})*(?=\\s+(?:reais|real|contos?|pila|kgs?|quilos?|kilos?|toneladas?))`, 'g');
+  const re = new RegExp(`\\b${PALAVRA_NUM}(?:(?: e | )${PALAVRA_NUM})*(?=\\s+(?:reais|real|centavos?|contos?|pila|kgs?|quilos?|kilos?|toneladas?))`, 'g');
   let saida = '';
   let fim = 0;
   for (const m of t.matchAll(re)) {
-    let total = 0;
-    let parte = 0;
-    for (const p of m[0].split(/ e | /)) { if (p === 'mil') { total += (parte || 1) * 1000; parte = 0; } else parte += POR_EXTENSO[p]; }
-    saida += original.slice(fim, m.index) + (total + parte);
+    const depois = t.slice(m.index + m[0].length);
+    saida += original.slice(fim, m.index) + lerExtenso(m[0], /^\s+(reais|real)\b/.test(depois));
     fim = m.index + m[0].length;
   }
   return saida + original.slice(fim);
+}
+
+const DEPOIS_DE_PRECO = String.raw`\b(?:a|por|para|pra|e|sai|fica|custa|agora|preco|de|pago|paga|vendo) `;
+/** Do jeito que se fala: "38 reais e 50" é 38,50 e "a seis e cinquenta" é 6,50. */
+export function prepararFala(texto) {
+  let s = numerosEmAlgarismos(String(texto).normalize('NFC').replace(/\s+/g, ' ').trim());
+  const trocar = (re, fazer) => {
+    let saida = '';
+    let fim = 0;
+    for (const m of semAcento(s).matchAll(re)) {
+      const novo = fazer(m);
+      if (novo === null) continue;
+      saida += s.slice(fim, m.index) + s.slice(m.index, m.index + m[1].length) + novo;
+      fim = m.index + m[0].length;
+    }
+    s = saida + s.slice(fim);
+  };
+  trocar(/()\b(\d+) (?:reais|real) e (\d{2})\b(?: centavos)?(?!\s*(?:kg|quilo|kilo|reais|tonelada))/g, (m) => `${m[2]},${m[3]} reais`);
+  trocar(new RegExp(`(\\bas )(${Object.keys(POR_EXTENSO).filter((p) => POR_EXTENSO[p] <= 12).join('|')})(?=\\s*(?:horas?|e (?:meia|quinze)|da (?:manha|tarde|noite)|e (?:um|outr|depois)|[.,;]|$))`, 'g'), (m) => String(POR_EXTENSO[m[2]]));
+  trocar(new RegExp(`(${DEPOIS_DE_PRECO})(\\d{1,3}) e (\\d{2})\\b(?![\\d,.]*\\d|\\s*(?:kg|quilos|kilos|reais|toneladas))`, 'g'), (m) => `${m[2]},${m[3]}`);
+  // "a trinta e oito para o Zé": número por extenso sem dizer "reais".
+  trocar(new RegExp(`(${DEPOIS_DE_PRECO})(${PALAVRA_NUM}(?: e ${PALAVRA_NUM})*)\\b(?=\\s+(?:o|por|no|cada|para|pra|pro|do|da|de)\\b|\\s*[.,;!]|\\s*$)`, 'g'), (m) => {
+    return /^uma?$/.test(m[2]) ? null : lerExtenso(m[2], true);
+  });
+  return s;
 }
 
 const NUM = String.raw`(\d[\d.,]*\d|\d)`;
@@ -148,12 +186,15 @@ function acharData(f, hoje, futuro) {
 }
 
 function acharHora(f) {
-  const m = f.achar(/\b(?:as |a partir das )?(\d{1,2})(?:h(\d{2})?|:(\d{2})(?:h)?| horas)(?: da (manha|tarde|noite))?(?=\s|$|[.,;!\u0001])/)
-    ?? f.achar(/\bas (\d{1,2})()()(?: da (manha|tarde|noite))?(?=\s|$|[.,;!\u0001])/);
-  if (!m) return f.achar(/\b(?:ao )?meio[- ]dia\b/) ? '12:00' : null;
+  const m = f.achar(/\b(?:as |a partir das )?(\d{1,2})(?:h(\d{2})?|:(\d{2})(?:h)?| horas)(?: e (meia|quinze))?(?: da (manha|tarde|noite))?(?=\s|$|[.,;!\u0001])/)
+    ?? f.achar(/\bas (\d{1,2})()()(?: e (meia|quinze))?(?: da (manha|tarde|noite))?(?=\s|$|[.,;!\u0001])/);
+  if (!m) {
+    const meio = f.achar(/\b(?:ao )?meio[- ]dia( e meia)?\b/);
+    return meio ? (meio[1] ? '12:30' : '12:00') : null;
+  }
   let h = Number(m[1]);
-  const min = Number(m[2] ?? m[3] ?? 0) || 0;
-  if ((m[4] === 'tarde' || m[4] === 'noite') && h < 12) h += 12;
+  const min = m[4] ? { meia: 30, quinze: 15 }[m[4]] : Number(m[2] ?? m[3] ?? 0) || 0;
+  if ((m[5] === 'tarde' || m[5] === 'noite') && h < 12) h += 12;
   return h > 23 || min > 59 ? null : `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
 }
 
@@ -184,9 +225,23 @@ export function acharNome(t, lista, { certeza = false } = {}) {
 
 const PERGUNTA = /^(quanto|quantos|quantas|qual|quais|quem|quando|como|onde|cade|o que|oque|que |por ?que|tem |tenho (?!que|de )|estou|to |sera|me (mostra|fala|diz|explica)|mostra|resume|resumo|faz um|quero saber|ta |esta |vale a pena|devo (?!\d|r\$|o |a |para |pra |pro |uns ))/;
 
+const ORDEM = '(?:cadastr|anot|registr|lanc|coloc|coloqu|bot[ae]|poe|ponh|marc|agend|lembr|me lembr|avis|me avis|mud[ae]|troc|troqu|atualiz|alter|adicion|inclu|cri[ae]|salv|guard)';
+const PEDIDO = new RegExp(`^(?:(?:por favor|oi|ola|ei|opa|entao|olha|assistente|bom dia|boa tarde|boa noite)[,.! ]+)*(?:(?:eu )?(?:quero|queria|preciso|gostaria)(?: de)? (?:que (?:voce|vc|tu) )?|(?:voce |vc )?(?:pode|poderia|consegue|da para|da pra) (?:voce )?(?:me )?)?(?:por favor,? )?(?=${ORDEM})`);
+/** "Eu quero que você cadastre…" vira "cadastre…". */
+const semRodeio = (texto) => texto.slice(PEDIDO.exec(semAcento(texto))?.[0].length ?? 0);
+
+const COMPROMISSO = /\b(cargas?|carregamentos?|descargas?|coletas?|entregas?|retiradas?|viagens?|viagem|fretes?|mudancas?|reuniao|reunioes|visitas?|consultas?|compromissos?|servicos?|exames?|cacambas?|medico|dentista)\b/;
+const TENHO = /^(?:(?:hoje|amanha|depois de amanha|(?:na |no )?(?:segunda|terca|quarta|quinta|sexta|sabado|domingo)(?:[- ]feira)?|dia \d{1,2}|semana que vem),? )?(?:eu |a gente |nos )?(?:ja )?(?:tenho|temos|vou ter|vai ter|tem|teremos) (?=(\d+|uma?|duas|dois|tres|quatro|cinco|seis|sete|oito|nove|dez)?)/;
+
 export function ehPergunta(texto) {
   const t = semAcento(texto).trim();
-  return t.endsWith('?') || PERGUNTA.test(t);
+  const pedido = PEDIDO.exec(t)?.[0].length ?? 0;
+  if (new RegExp(`^${ORDEM}`).test(t.slice(pedido))) return false;
+  if (t.endsWith('?')) return true;
+  // "Tenho três cargas amanhã" é um aviso, não uma pergunta.
+  const aviso = TENHO.exec(t);
+  if (aviso && COMPROMISSO.test(t) && (aviso[1] || !/\btem $/.test(aviso[0]))) return false;
+  return PERGUNTA.test(t);
 }
 
 /**
@@ -195,12 +250,20 @@ export function ehPergunta(texto) {
  */
 export function interpretar(frase, ctx) {
   if (ehPergunta(frase)) return null;
-  const texto = numerosEmAlgarismos(frase);
+  const texto = semRodeio(prepararFala(frase));
   const f = new Frase(texto);
   if (f.t.length < 3) return null;
   const { hoje } = ctx;
 
-  const anotar = f.achar(/^(?:(?:por favor|oi|ola|ei)[, ]+)?(anota|anote|anotar|registra|registre|lanca|lance|coloca|coloque|poe)(?: ai| ae| pra mim| para mim)*(?: que)?[:, ]+/);
+  const cadastro = lerCadastro(texto, ctx);
+  if (cadastro) return cadastro;
+  // "coloca na agenda: …" já diz o que é; o resto da frase é o compromisso.
+  if (f.achar(/^\S+(?: ai| pra mim| para mim)?(?: uma?)?(?: lembrete| compromisso)? (?:na|no) (?:minha |meu )?(?:agenda|calendario)(?: que| de| para| pra)?[:, ]*/)) {
+    const resto = f.original.slice(f.livre.indexOf(true));
+    return agenda(new Frase(resto), hoje, ctx);
+  }
+
+  const anotar = f.achar(/^(?:(?:por favor|oi|ola|ei)[, ]+)?(anota|anote|anotar|registra|registre|registrar|lanca|lance|lancar|coloca|coloque|colocar|bota|bote|botar|poe|ponha|cadastra|cadastre|cadastrar|adiciona|adicione|adicionar|inclui|inclua|cria|crie|salva|salve|guarda|guarde)(?: ai| ae| pra mim| para mim)*(?: que)?[:, ]+/);
   const lembrar = f.achar(/^(?:(?:por favor|oi|ola|ei)[, ]+)?(me lembr[ae]r?|lembr[ae]r?(?:-me)?|lembrete|nao (?:posso |me deixa? )?esquecer|cria (?:um )?lembrete|marca|marcar|agenda|agendar|avisa|me avisa)(?: de| que| do| da| para| pra| pro|:)?\s+/);
   const t = f.t;
   const funcionario = acharNome(t, ctx.funcionarios);
@@ -253,12 +316,13 @@ export function interpretar(frase, ctx) {
   const contato = acharNome(t, ctx.contatos);
   const temNumero = /\d/.test(t);
   const meDeve = /\b(me deve|ficou devendo|ficou de (me )?pagar|vai (me )?(pagar|mandar|depositar|transferir)|tenho (para|pra|que) receber|(para|pra) receber)\b/.test(t);
-  const euDevo = /\b(devo|tenho (que|de) pagar|preciso pagar|vou pagar|(para|pra) pagar|vence|falta pagar|fiquei devendo)\b/.test(t) || (lembrar && /\bpagar\b/.test(t));
+  const euDevo = /\b(devo|tenho (que|de) pagar|preciso pagar|vou pagar|(para|pra) pagar|vence|falta pagar|fiquei devendo)\b/.test(t) || (lembrar && /\bpagar\b/.test(t)) || (!!anotar && /\bconta (de|da|do)\b/.test(t) && !/\b(paguei|recebi)\b/.test(t));
   if (temNumero && (meDeve || euDevo)) {
     const vencimento = acharData(f, hoje, true);
     const forma = acharForma(f);
     f.achar(/\b(?:que )?(?:eu )?(ainda )?(me deve(?:ndo)?|ficou devendo|ficou de (?:me )?pagar|vai (?:me )?(?:pagar|mandar|depositar|transferir)|tenho (?:para|pra|que) receber|(?:para|pra) receber|devo|tenho (?:que|de) pagar|preciso pagar|vou pagar|(?:para|pra) pagar|falta pagar|fiquei devendo|pagar)\b/);
     f.achar(/\b(que )?vence\b/);
+    if (anotar) f.achar(/\b(?:uma? |a )?(?:nova )?conta (?:de|da|do)\b/);
     const valor = acharDinheiro(f);
     // Sem valor não é conta, é lembrete ("tenho que pagar o contador dia 10").
     if (valor) {
@@ -268,6 +332,9 @@ export function interpretar(frase, ctx) {
     }
     return lembrete(new Frase(texto), hoje);
   }
+
+  // ---- Compromisso: "amanhã tenho três cargas de manhã" ----
+  if (!temDinheiro(t) && COMPROMISSO.test(t) && (lembrar || TENHO.test(t) || /^(amanha|depois de amanha|dia \d|(na |no )?(segunda|terca|quarta|quinta|sexta|sabado)\b)/.test(t))) return agenda(f, hoje, ctx);
 
   // ---- Dinheiro que entrou ou saiu ----
   const entrada = /\b(recebi|recebemos|entrou|entraram|ganhei|me pagou|me pagaram|caiu|depositou|depositaram|transferiu|mandou)\b/.test(t);
@@ -290,7 +357,12 @@ export function interpretar(frase, ctx) {
   // ---- Lembretes e anotações ----
   if (lembrar || /^(tod[oa]s? (os |as |santo )?(dias?|semanas?|mes|meses|domingo|segunda|terca|quarta|quinta|sexta|sabado)|preciso|tenho que|tenho de|precisa|ligar|buscar|levar|entregar|cobrar|passar|falar com|ver com|resolver|mandar|consertar|trocar|pagar|visitar|coletar|retirar|pegar)\b/.test(t)) return lembrete(f, hoje);
   if (anotar) {
-    const texto = f.original.slice(anotar[0].length).trim();
+    const texto = f.original.slice(anotar[0].length).replace(/^no (?:meu )?caderno(?: que)?[:, ]*/i, '').trim();
+    // "coloca 150 de luz": é gasto ou conta para pagar? Abre preenchido para a pessoa escolher.
+    if (temNumero && texto.split(' ').length <= 8 && adivinharCategoria(texto, 'saida') !== 'outra_saida') {
+      const [forma, data, valor] = [acharForma(f), acharData(f, hoje, false) ?? hoje, acharDinheiro(f)];
+      if (valor) return pronto('lancamento', { tipo: 'saida', descricao: f.resto(), valor, data, forma, contato_id: null, contato: null, categoria: adivinharCategoria(texto, 'saida') }, ['tipo']);
+    }
     return texto ? pronto('nota', { texto: texto[0].toUpperCase() + texto.slice(1) }) : null;
   }
 
@@ -313,9 +385,214 @@ function lembrete(f, hoje) {
   const hora = acharHora(f);
   const data = acharData(f, hoje, true);
   const importante = !!f.achar(/\b(e )?(urgente|importante|sem falta)\b/);
+  f.achar(/\b(?:na|no) (?:minha |meu )?(?:agenda|calendario)\b/);
   const titulo = f.resto();
   return pronto('tarefa', { titulo: titulo || f.original, data: data ?? (hora || repetir !== 'nao' ? hoje : null), hora, repetir, importante });
 }
+
+const temDinheiro = (t) => /r\$|\b(reais|real|centavos|contos?|pila)\b/.test(t);
+
+const PERIODO = /[, ]*\b(?:(?:tudo |todas? |todos )?(?:na |pela |de |da |a |no )(?:parte da |parte de |periodo da |comeco da |final da |fim da )?(manha|tarde|noite)|(?:bem )?(cedo|cedinho))\b/;
+/** "Amanhã tenho três cargas de manhã": o dia vai para a data e o resto vira o título. */
+function agenda(f, hoje, ctx) {
+  const partes = dividirCompromissos(f, hoje, ctx);
+  if (partes) return partes;
+  f.achar(/\b(?:(?:eu|a gente|nos) )?(?:ja )?(?:tenho|temos|vou ter|vai ter|teremos|tem)\b(?! (?:que|de))/);
+  const contato = acharNome(f.t, ctx.contatos, { certeza: true });
+  const semHora = !/\b\d{1,2}(?:h|:\d{2}| horas)|\bas \d/.test(f.t);
+  const periodo = semHora ? f.achar(PERIODO) : null;
+  const p = lembrete(f, hoje);
+  if (periodo) p.dados.titulo += periodo[1] ? `, ${{ manha: 'de manhã', tarde: 'à tarde', noite: 'à noite' }[periodo[1]]}` : ', cedo';
+  if (contato) p.dados.contato_id = contato.id;
+  if (!p.dados.data) p.falta.push('data');
+  return p;
+}
+
+/** "três cargas: uma no mercado às 8 e outra na oficina às 10" vira dois lembretes. */
+function dividirCompromissos(f, hoje, ctx) {
+  const oque = COMPROMISSO.exec(f.t)?.[1];
+  if (!oque) return null;
+  const inicios = [...f.t.matchAll(/(?:^|[,:;.] ?| e )(?:e )?(?:uma?|outr[oa]|a primeira|a segunda|a terceira|a quarta)(?= (?:(?:e|vai ser|sera) )?(?:no|na|em|do|da|as|para|pra|pro|com|la|de)\b)/g)];
+  if (inicios.length < 2) return null;
+  const data = acharData(new Frase(f.original.slice(0, inicios[0].index)), hoje, true) ?? acharData(new Frase(f.original), hoje, true);
+  const nome = { cargas: 'Carga', coletas: 'Coleta', entregas: 'Entrega', retiradas: 'Retirada', viagens: 'Viagem', visitas: 'Visita', reunioes: 'Reunião', fretes: 'Frete' }[oque] ?? oque[0].toUpperCase() + oque.slice(1).replace(/s$/, '');
+  const itens = inicios.map((m, i) => {
+    const pedaco = new Frase(f.original.slice(m.index + m[0].length, inicios[i + 1]?.index).trim());
+    const contato = acharNome(pedaco.t, ctx.contatos, { certeza: true });
+    const hora = acharHora(pedaco);
+    const resto = pedaco.original.split('').map((c, k) => (pedaco.livre[k] ? c : ' ')).join('').replace(/\s+/g, ' ').replace(/[ ,.;]+(?:e)?$/, '').trim();
+    return pronto('tarefa', { titulo: `${nome} ${resto}`.trim(), data, hora, repetir: 'nao', importante: false, ...(contato ? { contato_id: contato.id } : {}) }, data ? [] : ['data']);
+  });
+  return pronto('varios', { itens });
+}
+
+// ---------- Cadastros: cliente, preço combinado, material e funcionário ----------
+
+const FIM_DO_NOME = /[,.;:!?]|\s(?:com|que|telefone|celular|whatsapp|whats|zap|numero|endereco|na rua|na avenida|rua|avenida|o preco|preco|no valor|a (?=\d)|por (?=\d)|e (?=(?:coloc|bot|poe|cadastr|anot|o preco|o telefone|telefone))|como|pagando|paga|pago|vende|vendo|compra|ganha|ganhando|recebe|recebendo|salario|diaria|para (?=\d)|pra (?=\d))(?:\s|$)?|\s(?:e|é) (?=\d)|$/;
+/** Pega o nome próprio que começa em "inicio" e arruma as maiúsculas se veio tudo minúsculo. */
+function nomeProprio(original, inicio) {
+  const pulo = /^[\s:,]*(?:(?:nov[oa]|chamad[oa]|de nome|com o nome(?: de)?|que (?:se )?chama|o nome (?:e|dele e|dela e)|e|é|o|a|os|as)\s+)*/i.exec(original.slice(inicio))[0].length;
+  const resto = original.slice(inicio + pulo);
+  const nome = resto.slice(0, FIM_DO_NOME.exec(semAcento(resto)).index).trim();
+  if (nome.length < 2 || !/[a-zà-ú]/i.test(nome) || /^(ele|ela|esse|este|essa|esta|isso|mim|voce|gente|todos|todo mundo|cliente|preco)\b/.test(semAcento(nome))) return '';
+  return nome === nome.toLowerCase() ? nome.replace(/(^|\s)(?!(?:de|do|da|dos|das|e)\s)(\S)/g, (_, a, b) => a + b.toUpperCase()) : nome[0].toUpperCase() + nome.slice(1);
+}
+
+function acharTelefone(f) {
+  const m = f.achar(/[, ]*(?:(?:e |com )?(?:o |a )?(?:telefone|celular|whatsapp|whats|zap|fone|numero)(?: dele| dela| de contato)?(?: e| eh)?)?[: ,]*(\(?\d[\d\s,.()-]{6,}\d)/);
+  if (!m) return '';
+  const n = m[1].replace(/\D/g, '').replace(/^0(?=\d{10})/, '');
+  if (n.length < 8 || n.length > 11) return '';
+  const local = n.slice(-(n.length === 11 || n.length === 9 ? 9 : 8));
+  return `${n.length > 9 ? `(${n.slice(0, 2)}) ` : ''}${local.slice(0, -4)}-${local.slice(-4)}`;
+}
+function acharEndereco(f) {
+  const m = f.achar(/[, ]*(?:(?:e |com )?(?:o )?endereco(?: dele| dela)?(?: e| eh)?[: ,]*(?:na |no |a )?|(?:que )?(?:fica |mora )(?:na |no )|na (?=rua|avenida|av\b|travessa|estrada|alameda|rodovia))(\S.*?)(?=[,;] ?(?:o )?(?:telefone|celular|whatsapp|zap|preco)|[.;!]|$)/)
+    ?? f.achar(/[, ]+((?:rua|avenida|av\.?|travessa|estrada|alameda|rodovia) \S.*?)(?=[,;] ?(?:o )?(?:telefone|celular|whatsapp|zap|preco)|[;!]|$)/);
+  if (!m) return '';
+  const onde = f.t.indexOf(m[1], Math.max(m.index, 0));
+  const s = f.original.slice(onde, onde + m[1].length).trim();
+  return s ? s[0].toUpperCase() + s.slice(1) : '';
+}
+
+const NUM_PRECO = String.raw`(?:r\$\s*)?(\d[\d.,]*\d|\d)(?![\d/:])\s*(reais|real|centavos?)?`;
+const PRECO_NA_FALA = new RegExp(String.raw`(?:\b(?:a|por|para|pra|e|de|em|fica|custa|agora|pago|paga|vendo|cobro|preco|valor)[: ]+|[:=] ?|r\$\s*(?=\d))${NUM_PRECO}(?:\s*(?:o|por|no|cada|/|a)\s*(?:kg|quilo|kilo|unidade|tonelada))?|\b${NUM_PRECO}\s*(?:o|por|no|cada|/|a)\s*(?:kg|quilo|kilo|unidade|tonelada)\b|\b(\d[\d.,]*\d|\d)\s*(reais|real|centavos?)\b`, 'g');
+const lerPrecos = (t) => [...t.matchAll(PRECO_NA_FALA)].map((m) => {
+  const n = m[1] ?? m[3] ?? m[5];
+  return { inicio: m.index, preco: /^centavo/.test(m[2] ?? m[4] ?? m[6] ?? '') ? lerNumero(n) : centavosDePreco(n) };
+}).filter((x) => x.preco > 0);
+
+const VERBO_CADASTRO = /^(cadastr\w*|registr\w*|adicion\w*|inclu\w*|cri[ae]\w*|salv\w*|guard\w*|coloc\w*|coloqu\w*|bot[ae]\w*|poe|ponh\w*|anot\w*|mud[ae]\w*|troc\w*|troqu\w*|atualiz\w*|alter\w*)\b/;
+
+function lerCadastro(texto, ctx) {
+  const f = new Frase(texto);
+  const { t } = f;
+  const verbo = VERBO_CADASTRO.test(t);
+  const novo = /^(nov[oa]) (cliente|fornecedor|comprador|material|funcionari[oa])\b/.test(t);
+
+  // ---- Funcionário ----
+  const func = /\bfuncionari[oa]\b/.exec(t);
+  if ((verbo || novo) && func && !acharNome(t, ctx.funcionarios)) {
+    const nome = nomeProprio(texto, func.index + func[0].length);
+    const semTelefone = new Frase(texto);
+    const telefone = acharTelefone(semTelefone);
+    const porDia = /\b(por dia|a diaria|diaria|ao dia)\b/.test(t);
+    const tipo = porDia ? 'diaria' : /\b(por semana|semanal|semana)\b/.test(t) ? 'semanal' : /\bquinzena\w*\b/.test(t) ? 'quinzenal' : 'mensal';
+    return pronto('funcionario', { nome, telefone, valor: acharDinheiro(semTelefone), tipo_pagamento: tipo }, ['conferir']);
+  }
+
+  // ---- Material novo ----
+  const mat = /\bmateria(?:l|is)\b(?: nov[oa])?/.exec(t);
+  const materialExiste = acharNome(t, ctx.materiais);
+  if ((verbo || novo) && mat && !materialExiste && !/\bcliente\b/.test(t)) {
+    const nome = nomeProprio(texto, mat.index + mat[0].length);
+    const venda = /\b(vendo|vender|venda)\b/.test(t);
+    const preco = lerPrecos(t)[0]?.preco ?? null;
+    return pronto('material', { nome, unidade: /\btonelada\b/.test(t) ? 'tonelada' : /\bunidade\b/.test(t) ? 'unidade' : 'kg', preco_compra: venda ? null : preco, preco_venda: venda ? preco : null }, nome ? [] : ['nome']);
+  }
+
+  // ---- De qual cliente? ----
+  const exato = ctx.contatos.filter((c) => new RegExp(`(^|[^a-z0-9])${semAcento(c.nome).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z0-9]|$)`).test(t)).sort((a, b) => b.nome.length - a.nome.length)[0];
+  const dito = /\b(?:clientes?|fornecedor(?:a|es)?|comprador(?:a|es)?|contato)\b/.exec(t);
+  const comoCliente = /\bcomo (?:nov[oa] )?(?:clientes?|fornecedora?|compradora?)\b/.exec(t);
+  const ultimo = /\b(ele|ela|dele|dela|nele|nela|(?:esse|essa|este|esta|nesse|nessa|desse|dessa|neste|deste) (?:cliente|contato)|mesmo cliente)\b/.test(t) ? ctx.ultimo ?? null : null;
+  let nomeNovo = '';
+  if (!exato && verbo && comoCliente) nomeNovo = nomeProprio(texto.slice(0, comoCliente.index), VERBO_CADASTRO.exec(t)[0].length);
+  else if (!exato && (verbo || novo) && dito && !/\b(?:n?esse|n?este|desse|deste|mesmo) $/.test(t.slice(0, dito.index))) nomeNovo = nomeProprio(texto, dito.index + dito[0].length);
+
+  // ---- Preço ----
+  const semCliente = exato ? t.replace(semAcento(exato.nome), ' '.repeat(exato.nome.length)) : t;
+  const negocioFeito = /\b(comprei|vendi|compramos|vendemos|paguei|recebi|gastei|chegou|entrou|peguei|caiu|deve|devendo|devo|receber|vale|gasto|gastar)\b/.test(t) || !!acharQuantidade(new Frase(texto));
+  const falaDePreco = verbo || (materialExiste && /\b(?:e|custa|fica|ficou|sai|saiu por|combinado) (?:por |a |em )?(?:r\$ ?)?\d/.test(t)) || /\b(precos?|tabela|combin\w+|fechei|fechamos|passou (?:a|para|pra)|agora (?:e|ta|esta|fica|vai ser))\b/.test(t) || /\b(?:pago|vendo|cobro|(?:me|ele|ela) paga)\b.*\d/.test(t);
+  if (falaDePreco && !negocioFeito) {
+    const itens = lerItensDePreco(semCliente, ctx.materiais);
+    if (itens.length) {
+      let contato = exato ?? (nomeNovo ? null : acharNome(semMateriais(t, ctx.materiais), ctx.contatos)) ?? null;
+      if (!contato && !nomeNovo) contato = ultimo;
+      if (!contato && !nomeNovo) {
+        // "coloca o cobre a 38 para a Metalúrgica Santos", que ainda não está no cadastro.
+        const p = [...t.matchAll(/\b(?:para|pra|pro|do|da|com|pros|pras) (?:o |a )?(?=[a-z])/g)].filter((m) => m.index > itens[0].fim || itens.length === 1).at(-1);
+        const depois = p ? texto.slice(p.index + p[0].length) : '';
+        if (p && !acharNome(semAcento(depois), ctx.materiais) && !/^(quilo|kg|kilo|unidade|tonelada|preco|valor|compra|venda|tabela|material)\b/.test(semAcento(depois))) nomeNovo = nomeProprio(texto, p.index + p[0].length);
+      }
+      const semDono = !contato && !nomeNovo && /\b(cliente|ele|ela|dele|dela)\b/.test(t);
+      const lado = /\b(vendo|vender|venda|cobro|cobrar|(?:ele|ela|eles) (?:me )?pagam?|me pagam?|comprador)\b/.test(t) ? 'venda' : /\b(pago|pagar|pagamos|compro|comprar|compra|me vende|fornecedor)\b/.test(t) ? 'compra' : { fornecedor: 'compra', comprador: 'venda' }[contato?.tipo] ?? null;
+      const falta = [];
+      if (semDono) falta.push('contato');
+      if (!lado) falta.push('operacao');
+      if (itens.some((i) => !i.material_id)) falta.push('material');
+      return pronto('preco', {
+        contato_id: contato?.id ?? null, contato: contato?.nome ?? null, contato_novo: nomeNovo || null, telefone: nomeNovo ? acharTelefone(new Frase(texto)) : '',
+        operacao: lado, itens: itens.map(({ material_id, material, unidade, preco }) => ({ material_id, material, unidade, preco })),
+      }, falta);
+    }
+  }
+
+  // ---- Cliente ----
+  const g = new Frase(texto);
+  const telefone = acharTelefone(g);
+  const endereco = acharEndereco(g);
+  const conhecido = exato ?? (verbo && !nomeNovo && (telefone || endereco) ? acharNome(t, ctx.contatos) ?? ultimo : null);
+  if (verbo && conhecido && (telefone || endereco) && !/\b(paguei|recebi|dia|amanha)\b/.test(t)) return pronto('cliente', { id: conhecido.id, nome: conhecido.nome, telefone, endereco });
+  if ((verbo || novo) && (dito || comoCliente) && !/\bpreco\b/.test(t) && !(verbo && /^(anot|coloc|bot|poe|ponh|mud|troc|atualiz|alter)/.test(t) && !nomeNovo && !exato)) {
+    if (exato) return pronto('cliente', { id: exato.id, nome: exato.nome, telefone, endereco });
+    const compra = /\b(comprador\w*|compra (?:de mim|da gente|meu|minha|material)|que compra|que (?:eu )?vendo|para quem (?:eu )?vendo)\b/.test(t);
+    const vende = /\b(fornecedor\w*|(?:me )?vende|que (?:eu )?compro|de quem (?:eu )?compro)\b/.test(t);
+    return pronto('cliente', { nome: nomeNovo, telefone, endereco, tipo: compra && vende ? 'ambos' : compra ? 'comprador' : 'fornecedor' }, nomeNovo ? [] : ['nome']);
+  }
+  // "cadastra a Transportadora Lima, telefone 11…": não disse "cliente", mas só pode ser.
+  if (/^(cadastr|adicion)/.test(t) && !dito && !mat && !func && !/\b(preco|conta|gasto|lembrete|tarefa|nota|anotacao|vale)\b/.test(t) && (telefone || endereco || (!/\d/.test(t) && t.split(' ').length <= 6))) {
+    if (exato) return pronto('cliente', { id: exato.id, nome: exato.nome, telefone, endereco });
+    const nome = nomeProprio(texto, VERBO_CADASTRO.exec(t)[0].length);
+    if (nome) return pronto('cliente', { nome, telefone, endereco, tipo: 'fornecedor' });
+  }
+  // "cadastra o preço" sem dizer qual: abre a janela para completar.
+  if (verbo && /\bprecos?\b/.test(t) && !/\d/.test(t)) {
+    const contato = exato ?? acharNome(t, ctx.contatos) ?? ultimo;
+    return pronto('preco', { contato_id: contato?.id ?? null, contato: contato?.nome ?? null, contato_novo: nomeNovo || null, telefone: '', operacao: { fornecedor: 'compra', comprador: 'venda' }[contato?.tipo] ?? null, itens: materialExiste ? [{ material_id: materialExiste.id, material: materialExiste.nome, unidade: materialExiste.unidade, preco: null }] : [] }, ['preco']);
+  }
+  return null;
+}
+
+/** Tira os nomes de material da frase, para "ferro" não ser confundido com um cliente. */
+const semMateriais = (t, materiais) => {
+  const nomes = new Set(materiais.flatMap((m) => semAcento(m.nome).split(/[^a-z0-9]+/)).filter((p) => p.length > 2));
+  return t.replace(/[a-z0-9]+/g, (p) => (nomes.has(p) ? ' '.repeat(p.length) : p));
+};
+
+/** "cobre a 38 e alumínio a 6,50": cada preço com o material que está mais perto dele. */
+function lerItensDePreco(t, materiais) {
+  let achados = lerPrecos(t);
+  if (!achados.length) {
+    // "combinei 40 no cobre": se só tem um número na frase, é ele.
+    const soltos = [...t.matchAll(/(?<![\w/:.,])\d[\d.,]*(?<![.,])(?![\w/:])/g)];
+    if (soltos.length !== 1 || !acharNome(t, materiais)) return [];
+    achados = [{ inicio: soltos[0].index, preco: centavosDePreco(soltos[0][0]) }];
+  }
+  const pedacos = [];
+  if (achados.length === 1) pedacos.push({ texto: t, ...achados[0] });
+  else {
+    // Corta em cada "e", vírgula ou ponto e vírgula que separa um par do outro.
+    let de = 0;
+    for (let i = 0; i < achados.length; i++) {
+      const ate = i + 1 < achados.length ? achados[i].inicio + 1 + (/(?:,(?!\d)|;| e (?!\d))/.exec(t.slice(achados[i].inicio + 1, achados[i + 1].inicio + 1))?.index ?? achados[i + 1].inicio - achados[i].inicio - 1) : t.length;
+      pedacos.push({ texto: t.slice(de, ate), ...achados[i] });
+      de = ate;
+    }
+  }
+  const itens = [];
+  for (const p of pedacos) {
+    const citados = achados.length === 1 ? varios(p.texto, materiais) : [acharNome(p.texto, materiais)].filter(Boolean);
+    for (const m of citados.length ? citados : [null]) itens.push({ material_id: m?.id ?? null, material: m?.nome ?? null, unidade: m?.unidade ?? 'kg', preco: p.preco, fim: p.inicio });
+  }
+  return itens.some((i) => i.material_id) || /\b(precos?|material|quilo|kg)\b/.test(t) ? itens : [];
+}
+/** "cobre e ferro a 38": os dois ficam com o mesmo preço. */
+const varios = (t, materiais) => {
+  const partes = t.split(/,(?!\d)| e (?!\d)/).map((x) => acharNome(x, materiais)).filter(Boolean);
+  const unicos = [...new Map(partes.map((m) => [m.id, m])).values()];
+  return unicos.length ? unicos : [acharNome(t, materiais)].filter(Boolean);
+};
 
 function acharForma(f) {
   for (const [nome, re] of FORMAS) if (f.achar(re)) return nome;

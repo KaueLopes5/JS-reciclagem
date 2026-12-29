@@ -18,6 +18,8 @@ import { relatorio, exportar } from './relatorios.js';
 import { importar } from './planilha.js';
 import * as copias from './copias.js';
 import * as assistente from './assistente.js';
+import * as groq from './groq.js';
+import * as ajuda from './ajuda.js';
 
 const RAIZ = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLICO = join(RAIZ, 'publico');
@@ -63,6 +65,7 @@ rota('GET', 'calendario', ({ busca }) => calendario(String(busca.mes ?? '')));
 rota('GET', 'relatorio', ({ busca }) => relatorio(busca));
 rota('GET', 'precos', () => precos.todos());
 rota('PUT', 'precos', ({ corpo }) => precos.combinar(corpo));
+rota('POST', 'precos/lote', ({ corpo }) => precos.lote(corpo));
 rota('POST', 'materiais/:id/contar', ({ corpo, id }) => materiais.contar(id, corpo));
 rota('POST', 'lancamentos/:id/pagar', ({ corpo, id }) => lancamentos.pagar(id, corpo));
 rota('POST', 'lancamentos/:id/reabrir', ({ id }) => lancamentos.reabrir(id));
@@ -115,7 +118,19 @@ rota('POST', 'importar', ({ bruto, busca }) =>
 
 rota('GET', 'assistente', async () => ({ ...(await assistente.estado()), historico: assistente.historico() }));
 rota('DELETE', 'assistente', () => assistente.limparHistorico());
-rota('POST', 'assistente/entender', ({ corpo }) => ({ proposta: assistente.entender(corpo.texto) }));
+rota('POST', 'assistente/entender', ({ corpo }) => ({ proposta: assistente.entenderNaHora(corpo.texto) }));
+rota('GET', 'groq', () => ({ ligada: groq.ligado(), modelos: groq.modelos(), padrao: groq.MODELOS }));
+rota('PUT', 'groq', async ({ corpo, local }) => {
+  if (!local) throw new Aviso('Isso só pode ser mudado no computador onde o sistema está instalado.', 403);
+  for (const q of Object.keys(groq.MODELOS)) if (q in corpo) gravarConfig(`groq_${q}`, ler.texto(corpo[q], 'modelo', { max: 100 }));
+  return 'chave' in corpo ? groq.guardarChave(corpo.chave) : { ligada: groq.ligado() };
+});
+rota('DELETE', 'groq', ({ local }) => {
+  if (!local) throw new Aviso('Isso só pode ser mudado no computador onde o sistema está instalado.', 403);
+  return groq.esquecerChave();
+});
+rota('POST', 'ouvir', ({ req, bruto }) => ajuda.ouvir(bruto, req.headers['content-type']), { arquivo: true });
+rota('POST', 'foto', ({ req, bruto }) => ajuda.lerFoto(bruto, String(req.headers['content-type'] ?? '').split(';')[0]), { arquivo: true });
 rota('POST', 'assistente', ({ corpo, res }) => aosPoucos(res, (sinal) => assistente.conversar(corpo.texto, sinal)));
 rota('POST', 'assistente/modelo', ({ corpo, res }) => aosPoucos(res, (sinal) => assistente.baixarModelo(corpo.modelo ?? assistente.MODELO_PADRAO, sinal)));
 
@@ -265,6 +280,7 @@ function escutar() {
 
 abrir(join(DADOS, 'js-reciclagem.db'));
 copias.usarPasta(pastaDeCopias());
+groq.usarPasta(DADOS);
 const arquivoPid = join(DADOS, 'servidor.pid');
 
 servidor.on('error', (e) => {

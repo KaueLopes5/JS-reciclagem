@@ -43,7 +43,7 @@ responde('por quanto eu vendo o cobre?', 'R$ 46,00');
 responde('quanto tem de cobre no pátio?', '5 kg');
 responde('quanto falta pagar pro Carlos?', 'R$ 450,00', '31/12/2026', 'R$ 100,00 de vale');
 responde('quanto tenho em caixa?', 'R$ 4.450,00');
-responde('o que tenho para fazer hoje?', 'às 14:00', 'Ligar para o contador');
+responde('o que tenho para fazer hoje?', 'Às 14:00: Ligar para o contador');
 responde('qual o telefone do zé?', '(11) 90000-0002');
 responde('qual a medida da lona?', '6 x 4 metros');
 

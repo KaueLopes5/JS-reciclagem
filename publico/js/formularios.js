@@ -3,6 +3,7 @@ import { api } from './api.js';
 import { recarregar, irPara } from './rota.js';
 import { h, icone, janela, campo, marcar, escolha, lerForm, botaoSalvar, botaoVoltar, botao, botaoZap, confirmar, recado, imprimir, FORMAS, nomeForma, DIAS, hoje, somarDias, dataBr, quando } from './ui.js';
 import { dinheiro, preco, quantidade, lerNumero, lerCentavos, paraCampo } from './numeros.js';
+import { responderFalando } from './voz.js';
 
 const feito = (texto, extra) => { recado(texto, extra); recarregar(); };
 const formas = (valor, extra = {}) => campo('Como foi pago', 'forma', { tipo: 'lista', valor: valor ?? '', opcoes: FORMAS, classe: 'meio', ...extra });
@@ -309,6 +310,90 @@ export const abrirMaterial = (d, { rapido } = {}) =>
     }), { aoFechar: () => ok(criado) });
   });
 
+/**
+ * Um ou vários preços de uma vez, vindos de uma frase ou de uma foto de tabela.
+ * Sem cliente, muda o preço normal do material.
+ */
+export async function abrirPrecos(d = {}, falta = [], { foto } = {}) {
+  const [contatos, materiais, especiais] = await Promise.all([api.ver('contatos'), api.ver('materiais'), api.ver('precos')]);
+  janela(foto ? 'Preços da foto' : 'Cadastrar preço', (fechar) => {
+    let operacao = d.operacao ?? '';
+    const caixaCliente = campoContato(contatos, d.contato_id, { falta: falta.includes('contato'), onchange: () => { for (const l of linhas) l.mostrar(); } });
+    const cliente = caixaCliente.querySelector('select');
+    cliente.options[0].textContent = 'Nenhum: é o preço normal, para todos';
+    if (d.contato_novo) {
+      cliente.append(h('option', { value: 'novo' }, `${d.contato_novo} (novo, vou cadastrar)`));
+      if (!d.contato_id) cliente.value = 'novo';
+    }
+    const caixa = h('div.linhas');
+    const linhas = [];
+
+    function linha(i = {}) {
+      // Na foto sempre dá para criar com o nome lido: "Cobre mel" pode não ser o mesmo que "Cobre".
+      const novo = i.novo && !materiais.some((m) => !semDiferenca(i.novo, m.nome)) ? i.novo : !i.material_id && i.material;
+      const material = h('select', { 'aria-label': 'Material', onchange: () => { material.classList.remove('falta'); eu.mostrar(); } },
+        [['', foto ? 'Não usar esta linha' : 'Escolha o material'], ...materiais.map((m) => [m.id, m.nome]), ...(novo ? [['novo', `${novo} (novo)`]] : [])].map(([v, t]) => h('option', { value: String(v) }, t)));
+      material.value = i.material_id ? String(i.material_id) : novo ? 'novo' : '';
+      const unidade = () => materiais.find((x) => String(x.id) === material.value)?.unidade ?? i.unidade ?? 'kg';
+      if (!foto && !material.value && falta.includes('material')) material.classList.add('falta');
+      const valor = h('input.entrada', { type: 'text', inputmode: 'decimal', autocomplete: 'off', 'aria-label': 'Preço', placeholder: '0,00', oninput: () => { valor.classList.remove('falta'); eu.mostrar(); } });
+      valor.value = i.preco ? paraCampo(i.preco) : '';
+      const nota = h('div.nota');
+      const lerPreco = () => { const n = lerNumero(valor.value); return n > 0 ? Math.round(n * 10000) / 100 : null; };
+      const eu = {
+        mostrar: () => {
+          const m = materiais.find((x) => String(x.id) === material.value);
+          const especial = m && especiais.find((e) => String(e.contato_id) === cliente.value && e.material_id === m.id && e.operacao === operacao);
+          const hoje_ = m && operacao ? especial?.preco ?? (operacao === 'compra' ? m.preco_compra : m.preco_venda) : null;
+          const p = lerPreco();
+          const longe = hoje_ && p && (p / hoje_ > 3 || p / hoje_ < 1 / 3);
+          nota.replaceChildren(...[
+            `Por ${unidade()}.`, foto && i.lido && semDiferenca(i.lido, m?.nome) ? ` Na foto: ${i.lido}.` : '', hoje_ ? ` Hoje é ${preco(hoje_)}${especial ? ', combinado' : ''}.` : '',
+          ], longe ? h('b.confira', {}, ' Muito diferente do preço de hoje. Confira.') : '');
+          valor.closest('.linha-item')?.classList.toggle('fora', !material.value);
+        },
+        ler: () => {
+          if (!material.value && foto) return null;
+          const r = { material_id: Number(material.value) || null, nome: material.value === 'novo' ? novo : materiais.find((m) => String(m.id) === material.value)?.nome, unidade: unidade(), preco: lerPreco() };
+          material.classList.toggle('falta', !material.value); valor.classList.toggle('falta', !r.preco);
+          if (!material.value || !r.preco) throw new Error(foto ? 'Falta preço no que está em vermelho. Se não quiser a linha, escolha "Não usar esta linha".' : 'Falta o material ou o preço no que está em vermelho.');
+          return r;
+        },
+        el: null,
+      };
+      eu.el = h('div.linha-item.so-preco', {}, h('div.campo', {}, material), h('div.com-cifrao', {}, valor),
+        h('button.redondo', { type: 'button', 'aria-label': 'Tirar esta linha', onclick: () => { if (linhas.length === 1) return; linhas.splice(linhas.indexOf(eu), 1); eu.el.remove(); } }, icone('fechar')), nota);
+      linhas.push(eu); caixa.append(eu.el); eu.mostrar();
+      return material;
+    }
+    for (const i of d.itens?.length ? d.itens : [{}]) linha(i);
+
+    const lados = escolha('operacao', [['compra', 'É quanto eu pago'], ['venda', 'É por quanto eu vendo']], operacao, { rotulo: 'Compra ou venda', aoMudar: (v) => { operacao = v; lados.classList.remove('falta'); for (const l of linhas) l.mostrar(); } });
+    if (!operacao) lados.classList.add('falta');
+    return {
+      corpo: h(foto ? 'div.com-foto' : 'div', {}, foto && h('img', { src: foto, alt: 'Foto enviada' }), h('div.formulario', {},
+        foto && h('p.suave', {}, `Li ${linhas.length === 1 ? '1 preço' : `${linhas.length} preços`}. Confira com a foto antes de guardar.`),
+        caixaCliente, h('div.campo', {}, h('span.rotulo', {}, 'Esse preço'), lados), caixa,
+        !foto && h('div', {}, botao('Outro material', () => linha().focus(), { desenho: 'mais', classe: 'pequeno' })))),
+      rodape: [botaoVoltar(fechar), botaoSalvar('Guardar')],
+      enviar: async () => {
+        if (!operacao) throw new Error('Escolha se é quanto você paga ou por quanto você vende.');
+        const itens = linhas.map((l) => l.ler()).filter(Boolean);
+        if (!itens.length) throw new Error('Nenhum material escolhido.');
+        const repetido = itens.find((i, k) => itens.findIndex((x) => !semDiferenca(x.nome, i.nome)) !== k);
+        if (repetido) throw new Error(`${repetido.nome} está em duas linhas. Deixe só uma.`);
+        const novo = cliente.value === 'novo';
+        await guardarPrecos({ contato_id: novo ? null : Number(cliente.value) || null, contato_novo: novo ? { nome: d.contato_novo, telefone: d.telefone } : null, operacao, itens });
+      },
+    };
+  }, { larga: !!foto });
+}
+const semDiferenca = (lido, nome) => lido.trim().toLowerCase() !== (nome ?? '').trim().toLowerCase();
+async function guardarPrecos(dados) {
+  const r = await api.criar('precos/lote', dados);
+  feito(`${r.quantos === 1 ? 'Preço guardado' : `${r.quantos} preços guardados`}.`, r.contato_id ? { acao: 'Ver cliente', aoClicar: () => irPara(`clientes/${r.contato_id}`) } : {});
+}
+
 export function abrirContagem(m) {
   janela(`Contar ${m.nome}`, (fechar) => ({
     corpo: h('div.formulario', {}, h('p', {}, `Pelo sistema tem ${quantidade(m.estoque)} ${m.unidade} no pátio. Pese ou conte e escreva quanto tem de verdade.`),
@@ -422,11 +507,11 @@ export async function verPagamento(id) {
 
 // ---------- Agenda e caderno ----------
 
-export function abrirTarefa(d = {}) {
+export function abrirTarefa(d = {}, falta = []) {
   janela(d.id ? 'Mudar lembrete' : 'Novo lembrete', (fechar) => ({
     corpo: h('div.formulario', {},
       campo('O que precisa lembrar', 'titulo', { valor: d.titulo, placeholder: 'Ex.: buscar papelão no mercado', autofocus: true }),
-      campo('Dia', 'data', { tipo: 'data', valor: d.data, classe: 'meio fica', ajuda: 'Sem dia também pode.' }), campo('Hora', 'hora', { tipo: 'hora', valor: d.hora, classe: 'meio fica' }),
+      campo('Dia', 'data', { tipo: 'data', valor: d.data, classe: 'meio fica', ajuda: 'Sem dia também pode.', falta: falta.includes('data') }), campo('Hora', 'hora', { tipo: 'hora', valor: d.hora, classe: 'meio fica' }),
       campo('Repete', 'repetir', { tipo: 'lista', valor: d.repetir ?? 'nao', opcoes: [['nao', 'Não repete'], ['diaria', 'Todo dia'], ['semanal', 'Toda semana'], ['mensal', 'Todo mês']] }),
       marcar('É importante', 'importante', { valor: d.importante }), campo('Detalhes', 'detalhes', { tipo: 'area', valor: d.detalhes })),
     rodape: [d.id && h('button.botao.perigo.longe', { type: 'button', onclick: async () => { await api.apagar(`tarefas/${d.id}`); fechar(); feito('Lembrete excluído.', { acao: 'Desfazer', aoClicar: async () => { await api.criar('tarefas', d); recarregar(); } }); } }, 'Excluir'), botaoVoltar(fechar), botaoSalvar()],
@@ -449,8 +534,13 @@ const abrirPreenchido = ({ tipo, dados, falta }) => ({
   compra: () => abrirNegocio({ ...dados, tipo: 'compra' }, falta), venda: () => abrirNegocio({ ...dados, tipo: 'venda' }, falta),
   vale: () => abrirAnotacao('vale', dados.funcionario_id ? { id: dados.funcionario_id, nome: dados.nome } : null, dados, falta),
   falta: () => abrirAnotacao('falta', { id: dados.funcionario_id, nome: dados.nome }, dados), diaria: () => api.ver(`funcionarios/${dados.funcionario_id}`).then((f) => abrirAnotacao('diaria', f, dados)),
-  tarefa: () => abrirTarefa(dados), nota: () => abrirNota(dados),
+  tarefa: () => abrirTarefa(dados, falta), nota: () => abrirNota(dados),
+  cliente: async () => abrirContato(dados.id ? { ...await api.ver(`contatos/${dados.id}`), ...preenchidos(dados) } : dados), material: () => abrirMaterial(dados),
+  preco: () => abrirPrecos(dados, falta), funcionario: () => abrirFuncionario(dados),
 })[tipo]();
+/** Só o que foi dito; o resto do cadastro continua como está. */
+const preenchidos = (d) => Object.fromEntries(Object.entries(d).filter(([, v]) => v));
+const LADO_DO_CLIENTE = { fornecedor: 'vende material para você', comprador: 'compra de você', ambos: 'compra e vende' };
 
 const REPETE = { diaria: 'todo dia', semanal: 'toda semana', mensal: 'todo mês' };
 function explicar({ tipo, dados: d }) {
@@ -464,6 +554,10 @@ function explicar({ tipo, dados: d }) {
     case 'falta': return ['Anotar falta', [['Funcionário', d.nome], ['Data', quando(d.data)]]];
     case 'diaria': return ['Dias trabalhados', [['Funcionário', d.nome], ['Dias', quantidade(d.qtd)], ['Data', quando(d.data)]]];
     case 'tarefa': return ['Lembrete', [['Lembrar de', d.titulo], ['Quando', d.data ? `${quando(d.data)}${d.hora ? ` às ${d.hora}` : ''}` : 'sem dia marcado'], ...(REPETE[d.repetir] ? [['Repete', REPETE[d.repetir]]] : []), ...(d.importante ? [['Importante', 'sim']] : [])]];
+    case 'cliente': return [d.id ? 'Mudar cliente' : 'Cadastrar cliente', [['Nome', d.nome], ...(d.telefone ? [['Telefone', d.telefone]] : []), ...(d.endereco ? [['Endereço', d.endereco]] : []), ...(d.tipo ? [['Ele', LADO_DO_CLIENTE[d.tipo]]] : [])]];
+    case 'material': return ['Cadastrar material', [['Nome', d.nome], ...(d.preco_compra ? [['Você paga', `${preco(d.preco_compra)} por ${d.unidade}`]] : []), ...(d.preco_venda ? [['Você vende', `${preco(d.preco_venda)} por ${d.unidade}`]] : [])]];
+    case 'preco': return [d.contato || d.contato_novo ? 'Preço combinado' : 'Preço normal, para todos', [...(d.contato_novo ? [['Cliente', `${d.contato_novo} (novo, vou cadastrar)`]] : cliente), ['O preço é', d.operacao === 'compra' ? 'quanto você paga' : 'por quanto você vende'],
+      ...d.itens.map((i) => [i.material, `${preco(i.preco)} por ${i.unidade}${i.atual && i.atual !== i.preco ? ` (hoje é ${preco(i.atual)})` : ''}`])]];
     default: return ['Anotar no caderno', [['Anotação', d.texto]]];
   }
 }
@@ -473,11 +567,53 @@ const gravar = ({ tipo, dados: d }) => ({
   compra: () => api.criar('negocios', { ...d, tipo, itens: [d] }), venda: () => api.criar('negocios', { ...d, tipo, itens: [d] }),
   vale: () => api.criar(`funcionarios/${d.funcionario_id}/anotar`, { ...d, tipo }), falta: () => api.criar(`funcionarios/${d.funcionario_id}/anotar`, { ...d, tipo }),
   diaria: () => api.criar(`funcionarios/${d.funcionario_id}/anotar`, { ...d, tipo }), tarefa: () => api.criar('tarefas', d), nota: () => api.criar('notas', d),
+  cliente: async () => (d.id ? api.mudar(`contatos/${d.id}`, { ...await api.ver(`contatos/${d.id}`), ...preenchidos(d) }) : api.criar('contatos', d)),
+  material: () => api.criar('materiais', { ...d, preco_compra: d.preco_compra ?? 0, preco_venda: d.preco_venda ?? 0 }),
+  preco: () => api.criar('precos/lote', { ...d, contato_novo: d.contato_novo ? { nome: d.contato_novo, telefone: d.telefone } : null, itens: d.itens.map((i) => ({ ...i, nome: i.material })) }),
 })[tipo]();
 
+/** Uma frase com vários assuntos: mostra todos e grava os que ficarem marcados. */
+function mostrarVarios(itens) {
+  const linhas = itens.map((p) => {
+    const [titulo, partes] = p.falta.length ? ['', []] : explicar(p);
+    const marca = h('input', { type: 'checkbox', checked: !p.falta.length });
+    const el = p.falta.length
+      ? h('div.marcar', {}, h('span', {}, h('b', {}, 'Falta completar: '), p.dados.descricao ?? p.dados.titulo ?? p.dados.material ?? p.dados.contato_novo ?? p.dados.contato ?? p.dados.nome ?? 'um registro', ' ', h('button.limpo', { type: 'button', onclick: () => { el.remove(); abrirPreenchido(p); } }, 'Completar')))
+      : h('label.marcar', {}, marca, h('span', {}, h('b', {}, titulo), h('br'), partes.map(([t, v]) => `${t}: ${v}`).join('. ')));
+    return { p, marca, el };
+  });
+  return janela(`Entendi ${itens.length} coisas`, (fechar) => ({
+    corpo: h('div.varios', {}, linhas.map((l) => l.el)),
+    rodape: [botaoVoltar(fechar, 'Deixa pra lá'), botaoSalvar('Confirmar')],
+    enviar: async () => {
+      const usar = linhas.filter((l) => !l.p.falta.length && l.marca.checked && l.el.isConnected);
+      if (!usar.length) throw new Error('Marque o que é para guardar.');
+      for (const l of usar) {
+        await gravar(l.p);
+        // Se um der erro no meio, o que já foi guardado não vai de novo.
+        l.marca.checked = false; l.marca.disabled = true;
+      }
+      const resta = linhas.some((l) => l.p.falta.length && l.el.isConnected);
+      feito(usar.length === 1 ? 'Anotado.' : `${usar.length} coisas anotadas.`);
+      return !resta;
+    },
+  }));
+}
+
+/** O que a voz diz quando a janela de conferir abre. */
+function falarProposta(p) {
+  if (p.tipo === 'varios') return responderFalando(`Entendi ${p.dados.itens.length} coisas. Confira na tela e aperte confirmar.`);
+  if (p.falta.length || p.tipo === 'pagamento') return responderFalando('Falta completar uma parte. Confira na tela.');
+  const [titulo, partes] = explicar(p);
+  return responderFalando(`${titulo}. ${partes.map(([t, v]) => (t === 'Ele' ? `Ele ${v}` : t === 'O preço é' ? `É ${v}` : /^(Material|Cliente|Valor|Lembrar de|Quando|O que foi|O que é|Data|Nome|Anotação|Funcionário)$/.test(t) ? v : `${t}: ${v}`)).join('. ')}. Posso guardar?`);
+}
+
 /** Mostra o que foi entendido. Só grava depois do "Confirmar". */
-export function mostrarProposta(p) {
+export function mostrarProposta(p, { voz = false } = {}) {
   const { tipo, dados: d, falta } = p;
+  if (voz) falarProposta(p);
+  if (tipo === 'varios') return mostrarVarios(d.itens);
+  if (tipo === 'cliente' && d.id && !d.telefone && !d.endereco) { recado(`${d.nome} já está cadastrado.`); return irPara(`clientes/${d.id}`); }
   if (tipo === 'pagamento') return abrirPagamento(d.funcionario_id);
   if (falta.length || tipo === 'diaria') return abrirPreenchido(p);
   const abertas = d.em_aberto ?? [];
