@@ -136,7 +136,7 @@ rota('POST', 'assistente/modelo', ({ corpo, res }) => aosPoucos(res, (sinal) => 
 
 const abertas = { aberta: true };
 rota('GET', 'estado', ({ req }) => ({
-  configurado: !!seguranca.usuario(), logado: seguranca.logado(req.headers.cookie), empresa: lerConfig('empresa', 'JS Reciclagem'), nome: seguranca.usuario()?.nome ?? '',
+  configurado: !!seguranca.usuario(), logado: seguranca.logado(req.headers.cookie), empresa: lerConfig('empresa', 'JS Reciclagem'), nome: seguranca.usuario()?.nome ?? '', voz: groq.ligado(),
 }), abertas);
 rota('POST', 'configurar', ({ corpo, res, local }) => {
   if (!local) throw new Aviso('A primeira configuração é feita no computador onde o sistema está instalado.', 403);

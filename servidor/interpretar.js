@@ -251,6 +251,10 @@ export function ehPergunta(texto) {
 export function interpretar(frase, ctx) {
   if (ehPergunta(frase)) return null;
   const texto = semRodeio(prepararFala(frase));
+  return variosAssuntos(texto, ctx) ?? umAssunto(texto, ctx);
+}
+
+function umAssunto(texto, ctx) {
   const f = new Frase(texto);
   if (f.t.length < 3) return null;
   const { hoje } = ctx;
@@ -338,14 +342,14 @@ export function interpretar(frase, ctx) {
 
   // ---- Dinheiro que entrou ou saiu ----
   const entrada = /\b(recebi|recebemos|entrou|entraram|ganhei|me pagou|me pagaram|caiu|depositou|depositaram|transferiu|mandou)\b/.test(t);
-  const saida = /\b(paguei|pagamos|gastei|gastamos|saiu|comprei|abasteci|coloquei|botei|tirei|retirei|separei|custou|gasto com|mandei|transferi)\b/.test(t);
+  const saida = /\b(paguei|pagamos|gastei|gastamos|saiu|comprei|abasteci|coloquei|botei|tirei|retirei|separei|custou|gasto com|mandei|transferi|dei)\b/.test(t);
   if (!lembrar && (entrada || saida) && temNumero) {
     const certo = acharNome(t, ctx.contatos, { certeza: true });
     const tipo = entrada && !/\b(paguei|gastei)\b/.test(t) ? 'entrada' : 'saida';
     const forma = acharForma(f);
     const data = acharData(f, hoje, false) ?? hoje;
     const valor = acharDinheiro(f);
-    f.achar(/\b(eu )?(recebi|recebemos|entrou|entraram|ganhei|me pagou|me pagaram|caiu|depositou|depositaram|transferiu|mandou|mandei|transferi|separei|paguei|pagamos|gastei|gastamos|saiu|comprei|coloquei|botei|tirei|retirei|gasto)\b/);
+    f.achar(/\b(eu )?(recebi|recebemos|entrou|entraram|ganhei|me pagou|me pagaram|caiu|depositou|depositaram|transferiu|mandou|mandei|transferi|separei|dei|paguei|pagamos|gastei|gastamos|saiu|comprei|coloquei|botei|tirei|retirei|gasto)\b/);
     let descricao = f.resto();
     if (/^abasteci\b/i.test(descricao)) descricao = descricao.length < 10 ? 'Combustível' : descricao.replace(/^abasteci/i, 'Combustível:');
     return pronto('lancamento', {
@@ -375,6 +379,107 @@ export function interpretar(frase, ctx) {
   // Tem data para frente e não é pergunta: é um lembrete ("o Zé vem buscar a caçamba amanhã").
   if (/\b(amanha|semana que vem|mes que vem|daqui a|(no |na |ate )?(segunda|terca|quarta|quinta|sexta|sabado|domingo)( que vem)?|dia \d{1,2}|\d{1,2}\/\d{1,2})\b/.test(t) && t.split(' ').length > 2) return lembrete(f, hoje);
   return null;
+}
+
+// ---------- Vários assuntos na mesma frase ----------
+
+const NUM_DIAS = '(?:hoje|ontem|anteontem|amanha|depois de amanha|(?:na |no )?(?:segunda|terca|quarta|quinta|sexta|sabado|domingo)(?:[- ]feira)?(?: que vem)?|dia \\d{1,2}|semana que vem)';
+const EU_FIZ = '(?:(?:eu|a gente|nos) )?(?:paguei|pagamos|gastei|gastamos|recebi|recebemos|comprei|compramos|vendi|vendemos|dei|abasteci|devo)';
+const ALGUEM_FEZ = '(?:[oa] )?(?!eu |que )[a-z]+(?: [a-z]+)? (?:me pagou|me deve|faltou|nao veio|trabalhou|ficou de|ficou devendo)';
+const MANDOU = '(?:(?:eu )?(?:quero|queria|preciso)(?: que (?:voce|vc))? |(?:voce )?pode )?(?:cadastr[ae]r?|anot[ae]r?|registr[ae]r?|lanc[ae]r?|colocar?|coloque|bot[ae]r?|poe|ponha|marc[ae]r?|marque|agend[ae]r?|(?:me )?lembr[ae]r?|(?:me )?avis[ae]r?|mud[ae]r?|troca|troque|atualiz[ae]r?)';
+const VAI_TER = '(?:(?:eu|a gente) )?(?:tenho|temos|vou ter|preciso|vou pagar)';
+const EVENTO = '(?:(?:uma?|outr[oa]|duas|dois|tres|quatro|cinco|\\d) )?(?:cargas?|coletas?|entregas?|retiradas?|reuniao|visitas?|viagem|consulta|frete)';
+const SEPARA = '(?:[,;.]+ (?:e )?| e )(?:(?:tambem|depois|ai|entao|ja|ainda),? )*';
+const COMECO = new RegExp(`${SEPARA}(?=(?:(?:${NUM_DIAS},? )?(?:(${EU_FIZ}|${MANDOU})|${ALGUEM_FEZ}|${VAI_TER})|${NUM_DIAS},? ${EVENTO})\\b)`, 'g');
+const MAIS_UM = new RegExp(`(?:, (?:e )?| e )(?:mais )?(?=\\d[\\d.,]*(?: (?:reais|kgs?|quilos?|kilos?|toneladas?|sacos?|unidades?|litros?))? (?:de|do|da|no|na|com|pro|pra|para) [a-z])`, 'g');
+const MEDIDA = /\d (kgs?|quilos?|kilos?|toneladas?|sacos?|unidades?|litros?)\b/;
+const FEITO = new Set(['lancamento', 'compra', 'venda', 'vale', 'falta', 'diaria']);
+const DO_PAGAMENTO = /\b(eu|paguei|pagamos|recebi|recebemos|tudo|so|ja|na hora|a vista|r\$|reais|real|no|em|por|via|de|do|da|pro|pra|para|o|a|e|pix|dinheiro|cartao|boleto|cheque|transferencia|hoje|ontem)\b|[\d.,;]+/g;
+
+/** "comprei 10 quilos de cobre do Zé e paguei 380": o pagamento é da mesma compra, não outro gasto. */
+function pagamentoDaMesma(antes, texto) {
+  if (!['compra', 'venda'].includes(antes.r.tipo) || !/^(eu )?(paguei|pagamos|recebi|recebemos)\b/.test(semAcento(texto))) return false;
+  const jaDito = new Set(semAcento(antes.texto).split(/[^a-z0-9]+/));
+  if (semAcento(texto).replace(DO_PAGAMENTO, ' ').split(/\s+/).some((p) => p && !jaDito.has(p))) return false;
+  const f = new Frase(texto);
+  const d = antes.r.dados;
+  d.forma ||= acharForma(f);
+  acharData(f, d.data, false);
+  const valor = acharDinheiro(f);
+  const total = d.preco * d.qtd;
+  if (valor && !d.preco) d.preco = valor / d.qtd;
+  // Pagou só uma parte: abre a janela para dizer quando paga o resto.
+  else if (valor && valor < total - 1) { Object.assign(d, { situacao: 'parte', pago_agora: valor }); antes.r.falta.push('vencimento'); } else if (valor > total + 1) antes.r.falta.push('preco');
+  return true;
+}
+
+/** Separa "paguei 150 de luz e amanhã tenho carga no Zé" em duas propostas. Devolve null se for um assunto só. */
+function variosAssuntos(texto, ctx) {
+  const t = semAcento(texto);
+  const cortes = [...t.matchAll(COMECO)].map((m) => ({ fim: m.index, inicio: m.index + m[0].length, ordem: !!m[1] }));
+  for (const m of t.matchAll(MAIS_UM)) cortes.push({ fim: m.index, inicio: m.index + m[0].length, herda: true });
+  for (const m of t.matchAll(new RegExp(`(?:, (?:e )?| e )(?=${EVENTO}\\b)`, 'g'))) cortes.push({ fim: m.index, inicio: m.index + m[0].length, evento: true });
+  if (!cortes.length) return null;
+  cortes.sort((a, b) => a.fim - b.fim);
+
+  const feitos = [];
+  let desde = 0;
+  let como = { ordem: true };
+  const fechar = (ate) => {
+    let parte = semRodeio(texto.slice(desde, ate).trim());
+    const antes = feitos.at(-1);
+    if (antes && pagamentoDaMesma(antes, parte)) return true;
+    const p = semAcento(parte);
+    // "cadastra o João e coloca o cobre a 38 pra ele" é um cadastro só. Anotação pode ter de tudo dentro.
+    const continua = antes && ((['cliente', 'preco', 'nota'].includes(antes.r.tipo) && /\b(ele|ela|nele|nela|dele|dela|(?:n?esse|n?este|desse|deste|mesmo) cliente)\b/.test(p)) || (antes.r.tipo === 'nota' && !como.ordem));
+    if (como.herda) parte = `${antes.verbo} ${antes.medida && !MEDIDA.test(p) ? parte.replace(/^[\d.,]*\d/, (n) => `${n} ${antes.medida}`) : parte}`;
+    if (como.evento) parte = `tenho ${parte}`;
+    const r = continua ? null : umAssunto(parte, ctx);
+    if (!r) {
+      if (!antes) return false;
+      const junto = texto.slice(antes.desde, ate).trim();
+      const refeito = umAssunto(junto, ctx);
+      if (refeito) Object.assign(antes, { texto: junto, r: refeito });
+      return true;
+    }
+    const verbo = new RegExp(`^(?:${NUM_DIAS},? )?(${EU_FIZ})\\b`).exec(semAcento(parte))?.[1];
+    feitos.push({ r, desde, texto: parte, verbo: r.tipo === 'vale' ? 'dei vale de' : verbo, medida: ['compra', 'venda'].includes(r.tipo) ? MEDIDA.exec(semAcento(parte))?.[1] : null, herdou: !!como.herda, semDia: acharData(new Frase(parte), ctx.hoje, r.tipo === 'tarefa') === null });
+    return true;
+  };
+  for (const c of [...cortes, { fim: texto.length }]) {
+    if (c.fim < desde) continue;
+    const parte = semAcento(texto.slice(desde, c.fim)).trim();
+    // Sem verbo próprio, só separa se o pedaço de antes já está completo: "100 de diesel" e "50 de almoço".
+    if (c.herda && !(new RegExp(`(?:^|^${NUM_DIAS},? )${EU_FIZ}\\b.*\\d.* (?:de|do|da|no|na|com|pro|pra|para) [a-z]`).test(parte) || (como.herda && feitos.length))) continue;
+    if (c.evento && !(COMPROMISSO.test(parte) && /\bas \d|\d(?:h|:\d)/.test(parte) && TENHO.test(parte))) continue;
+    if (!fechar(c.fim)) continue; // começo solto, como "Amanhã,": fica com o próximo pedaço
+    desde = c.inicio;
+    como = c;
+  }
+  if (feitos.length < 2 && !feitos.some((x) => x.r.tipo === 'varios')) return feitos.length === 1 && feitos[0].texto !== texto && ['compra', 'venda'].includes(feitos[0].r.tipo) ? feitos[0].r : null;
+
+  feitos.forEach((x, i) => {
+    const antes = feitos[i - 1];
+    if (!antes || !x.semDia) return;
+    const [d, a] = [x.r.dados, antes.r.dados];
+    // "ontem recebi 200 e paguei 80": o dia vale para os dois.
+    if (FEITO.has(x.r.tipo) && FEITO.has(antes.r.tipo) && d.situacao !== 'depois' && a.situacao !== 'depois') d.data = a.data;
+    if (x.r.tipo === 'tarefa' && antes.r.tipo === 'tarefa' && a.data) { d.data = a.data; x.r.falta = x.r.falta.filter((k) => k !== 'data'); }
+  });
+  // "10 quilos de cobre e 5 de alumínio do Zé, no pix": cliente e pagamento ditos no fim valem para todos.
+  for (let i = feitos.length - 1; i > 0; i--) {
+    if (!feitos[i].herdou) continue;
+    const [d, a] = [feitos[i].r.dados, feitos[i - 1].r.dados];
+    a.forma ||= d.forma;
+    if (['compra', 'venda'].includes(feitos[i].r.tipo) && feitos[i - 1].r.tipo === feitos[i].r.tipo && !a.contato_id !== !d.contato_id) { const c = a.contato_id ? a : d; for (const x of [a, d]) Object.assign(x, { contato_id: c.contato_id, contato: c.contato }); }
+  }
+  let itens = feitos.flatMap((x) => (x.r.tipo === 'varios' ? x.r.dados.itens : [x.r]));
+  // O preço já cadastra o cliente novo: sem isto o mesmo nome entraria duas vezes.
+  for (const c of itens.filter((x) => x.tipo === 'cliente' && !x.dados.id && !x.dados.endereco)) {
+    const preco = itens.find((x) => x.tipo === 'preco' && x.dados.contato_novo && semAcento(x.dados.contato_novo) === semAcento(c.dados.nome));
+    if (preco) { preco.dados.telefone ||= c.dados.telefone; itens = itens.filter((x) => x !== c); }
+  }
+  return itens.length === 1 ? itens[0] : pronto('varios', { itens });
 }
 
 function lembrete(f, hoje) {

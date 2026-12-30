@@ -51,9 +51,9 @@ export async function telaAssistente() {
   if (esperando) { const { texto, voz } = esperando; esperando = null; setTimeout(() => mandar(texto, voz)); }
   return [
     cabeca('Assistente', estado.groq ? 'Com o Groq ligado, sua voz, as fotos e as perguntas mais difíceis vão para a internet.' : estado.pronto ? 'Roda neste computador. Nada do que você escreve vai para a internet.' : null, estado.historico.length > 0 && botao('Limpar conversa', async () => { if (await confirmar('Limpar a conversa?', 'Some só a conversa. O que foi registrado continua.', 'Limpar')) { await api.apagar('assistente'); recarregar(); } })),
-    !estado.pronto && !estado.groq && h('p.aviso', {}, estado.ligado ? 'Falta baixar a inteligência artificial. ' : 'A inteligência artificial está desligada. Eu ainda entendo registros e mostro os números, só não converso nem ouço áudio. ', h('a', { href: '#/ajustes/assistente' }, 'Ver como ligar')),
+    !estado.pronto && !estado.groq && h('p.aviso', {}, estado.ligado ? 'Falta baixar a inteligência artificial. ' : 'A inteligência artificial está desligada. Eu ainda entendo registros e mostro os números, só não converso. ', h('a', { href: '#/ajustes/assistente' }, 'Ver como ligar')),
     conversa, !estado.historico.length && exemplos, form,
-    podeFalar() && marcar('Quando eu perguntar falando, responder em voz alta', 'falar', { valor: falaLigada(), onchange: (e) => ligarFala(e.target.checked) }),
+    estado.groq && podeFalar() && marcar('Quando eu perguntar falando, responder em voz alta', 'falar', { valor: falaLigada(), onchange: (e) => ligarFala(e.target.checked) }),
     h('p.suave.menor', {}, estado.pronto || estado.groq ? 'Valores e contas saem direto do sistema. Na conversa livre a IA pode errar: confira em "Números do sistema".' : null),
   ];
 }

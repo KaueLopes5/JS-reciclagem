@@ -65,7 +65,7 @@ Os valores vêm sempre direto do sistema. Na conversa livre, a inteligência art
 
 ## Voz e foto de tabela de preços (opcional)
 
-Para falar com o sistema e mandar foto de tabela de preços, ele usa o [Groq](https://console.groq.com/keys), um serviço da internet com uso grátis até um limite por dia. Vem desligado. Para ligar, crie uma chave no site e cole em **Configurações > Assistente**.
+Para falar com o sistema e mandar foto de tabela de preços, ele usa o [Groq](https://console.groq.com/keys), um serviço da internet com uso grátis até um limite por dia. Vem desligado, e os botões de microfone e foto só aparecem depois de ligar. Para isso, crie uma chave no site e cole em **Configurações > Assistente**.
 
 Com ele ligado, vão para o Groq: o áudio do microfone, as fotos e as frases e perguntas mais difíceis, junto com os nomes de clientes, materiais e funcionários e os números que a resposta precisar. A chave fica só neste computador, fora das cópias de segurança. Tudo que ele entende aparece na tela para confirmar antes de guardar.
 

@@ -3,6 +3,9 @@ import { api } from './api.js';
 import { irPara } from './rota.js';
 import { h, icone, recado } from './ui.js';
 
+/** Sem o Groq, o microfone e a foto nem aparecem. */
+export const mostrarVoz = (sim) => document.body.classList.toggle('sem-voz', !sim);
+
 // ---------- Falar (voz do próprio computador) ----------
 
 /** Só vozes instaladas no aparelho: as "online" mandariam o texto para a internet. */

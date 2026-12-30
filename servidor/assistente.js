@@ -14,6 +14,8 @@ import { dinheiro, preco as emPreco, quantidade } from '../publico/js/numeros.js
 
 const OLLAMA = process.env.JS_OLLAMA ?? 'http://127.0.0.1:11434';
 export const MODELO_PADRAO = 'llama3.2:3b';
+/** Com o computador muito ocupado o modelo pode levar minutos: melhor avisar do que deixar esperando. */
+const ESPERA = Number(process.env.JS_ESPERA_IA) || 90000;
 const modeloEscolhido = () => lerConfig('modelo', MODELO_PADRAO);
 
 // ---------- Ollama ----------
@@ -476,6 +478,7 @@ export async function* conversar(texto, sinal) {
     if (proposta) { yield { proposta }; return; }
   }
   const ia = await estado();
+  const limite = AbortSignal.timeout(ESPERA);
   // Pergunta que não é sobre a empresa vai sem números: a IA misturava a agenda no meio da resposta.
   let f = fatos(pergunta, !ia.pronto);
   yield { fatos: f, pensando: ia.pronto };
@@ -487,7 +490,7 @@ export async function* conversar(texto, sinal) {
       const mensagens = [{ role: 'system', content: sistema }, ...anteriores.map((m) => ({ role: m.papel, content: m.texto.slice(0, 400) })), { role: 'user', content: pergunta }];
       // O modelo pequeno às vezes escorrega para o inglês; aí tenta mais uma vez.
       for (let vez = 0; vez < 2; vez++) {
-        resposta = await perguntar(ia.modelo, mensagens, sinal);
+        resposta = await perguntar(ia.modelo, mensagens, AbortSignal.any([sinal, limite].filter(Boolean)));
         if (!emIngles(resposta)) break;
         mensagens.push({ role: 'assistant', content: resposta }, { role: 'user', content: 'Escreva isso de novo, tudo em português do Brasil.' });
         resposta = '';
@@ -496,6 +499,7 @@ export async function* conversar(texto, sinal) {
     } catch (e) {
       if (sinal?.aborted) return;
       console.error('assistente:', e.message);
+      if (limite.aborted) problema = 'O computador está muito ocupado e eu demorei demais para pensar. Feche o que não estiver usando e tente de novo. ';
       resposta = '';
     }
   }

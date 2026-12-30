@@ -55,6 +55,26 @@ propoe('amanhã eu tenho três cargas na parte da manhã', 'tarefa', (d) => { as
 propoe('tenho três cargas de manhã', 'tarefa', () => {}, ['data']);
 propoe('amanhã tenho três cargas: uma no mercado bom preço às 8, outra na oficina do zé às 10 e outra na metais união às 11 e meia', 'varios', (d) => assert.deepEqual(d.itens.map((i) => i.dados.hora), ['08:00', '10:00', '11:30']));
 
+const separa = (frase, ...espera) => test(frase, () => {
+  const p = entender(frase);
+  const itens = p.tipo === 'varios' ? p.dados.itens : [p];
+  assert.deepEqual(itens.map(({ tipo, dados: d }) => [tipo, d.tipo ?? d.titulo ?? d.material ?? d.nome ?? d.contato ?? d.contato_novo, d.valor ?? d.hora ?? d.preco ?? d.itens?.[0].preco, d.data]), espera);
+});
+separa('recebi 200 do Zé e paguei 80 de almoço', ['lancamento', 'entrada', 20000, '2026-12-29'], ['lancamento', 'saida', 8000, '2026-12-29']);
+separa('ontem paguei 100 de diesel, 50 de almoço e 30 de água', ['lancamento', 'saida', 10000, '2026-12-28'], ['lancamento', 'saida', 5000, '2026-12-28'], ['lancamento', 'saida', 3000, '2026-12-28']);
+separa('paguei 150 de luz, coloca o cobre a 48 e 50 pra Metais União e amanhã tenho carga no Zé às 8', ['lancamento', 'saida', 15000, '2026-12-29'], ['preco', 'Metais União', 4850, undefined], ['tarefa', 'Carga no Zé', '08:00', '2026-12-30']);
+separa('comprei 10 quilos de cobre a 38 e 50 quilos de papelão a 80 centavos do Zé', ['compra', 'Cobre', 3800, '2026-12-29'], ['compra', 'Papelão', 80, '2026-12-29']);
+separa('comprei 10 quilos de cobre do Zé e paguei 390', ['compra', 'Cobre', 3900, '2026-12-29']);
+separa('comprei 10 quilos de cobre a 38 do Zé e paguei 50 de diesel', ['compra', 'Cobre', 3800, '2026-12-29'], ['lancamento', 'saida', 5000, '2026-12-29']);
+separa('amanhã tenho carga no Zé às 8 e reunião com o contador às 10', ['tarefa', 'Carga no Zé', '08:00', '2026-12-30'], ['tarefa', 'Reunião com o contador', '10:00', '2026-12-30']);
+separa('cadastra o cliente João e coloca o cobre a 38 pro João', ['preco', 'João', 3800, undefined]);
+separa('comprei pão e leite por 20', ['lancamento', 'saida', 2000, '2026-12-29']);
+separa('anota que o Zé vai viajar e tenho que falar com ele', ['nota', undefined, undefined, undefined]);
+test('pagou só uma parte da compra', () => {
+  const { dados, falta } = entender('comprei 10 quilos de cobre a 38 do Zé e paguei 200');
+  assert.deepEqual([dados.situacao, dados.pago_agora, falta], ['parte', 20000, ['vencimento']]);
+});
+
 test('guardar vários preços cria o cliente e o material que faltam, ou não grava nada', () => {
   const r = precos.lote({ contato_novo: { nome: 'Ferro Velho do Tonho' }, operacao: 'venda', itens: [{ material_id: id.cobre, preco: 4900 }, { nome: 'Cobre misto', unidade: 'kg', preco: 4500 }] });
   assert.equal(r.quantos, 2);

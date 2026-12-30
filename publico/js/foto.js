@@ -52,7 +52,7 @@ export function botaoDeFoto(texto) {
 /** Colar (Ctrl+V) uma foto copiada do WhatsApp, em qualquer tela. */
 addEventListener('paste', (e) => {
   const a = [...(e.clipboardData?.files ?? [])].find((x) => x.type.startsWith('image/'));
-  if (!a || document.querySelector('dialog[open]') || document.querySelector('.porta')) return;
+  if (!a || document.querySelector('dialog[open]') || document.querySelector('.porta') || document.body.classList.contains('sem-voz')) return;
   e.preventDefault();
   lerFoto(a);
 });

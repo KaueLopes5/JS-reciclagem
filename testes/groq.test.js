@@ -96,7 +96,7 @@ test('frase com vários assuntos vira várias propostas', async () => {
     { ...REGISTRO, tipo: 'preco', lado: 'venda', cliente: 'Metais União', material: 'Cobre', preco: 48.5 },
     { ...REGISTRO, tipo: 'preco', lado: 'venda', cliente: 'Metais União', material: 'Papelão', preco: 0.95 },
     { ...REGISTRO, tipo: 'tarefa', descricao: 'carga no Zé', data: '2026-12-30', hora: '08:00', cliente: 'Oficina do Zé' }] });
-  const frase = 'paguei 150 de luz, coloca o cobre a 48 e 50 e o papelão a 95 centavos pra Metais União e amanhã tenho carga no Zé às 8';
+  const frase = 'a luz deu 150 e já acertei, pra Metais União agora o cobre sai 48 e 50 e o papelão 95 centavos, e lá no Zé vai ter carga amanhã às 8';
   assert.equal(entenderNaHora(frase), null, 'a barra de cima manda para a tela do assistente');
   const { proposta } = await conversa(frase);
   assert.equal(proposta.tipo, 'varios');

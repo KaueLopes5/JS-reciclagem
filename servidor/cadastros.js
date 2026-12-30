@@ -162,6 +162,8 @@ export const precos = {
     if (!Array.isArray(d.itens) || !d.itens.length || d.itens.length > 300) throw new Aviso('Coloque pelo menos um preço.');
     return transacao(() => {
       let contato = ler.id(d.contato_id, 'cliente');
+      // O mesmo cliente pode ter acabado de ser cadastrado.
+      if (!contato && d.contato_novo) contato = todos('SELECT id, nome FROM contatos WHERE ativo=1').find((c) => mesmaCoisa(c.nome, d.contato_novo.nome ?? ''))?.id ?? null;
       if (!contato && d.contato_novo) contato = contatos.salvar({ tipo: operacao === 'compra' ? 'fornecedor' : 'comprador', ...d.contato_novo }).id;
       for (const i of d.itens) {
         const preco = ler.numero(i.preco, `preço de ${i.nome || 'material'}`, { aceitaZero: false });

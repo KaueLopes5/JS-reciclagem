@@ -3,7 +3,7 @@ import { api, quandoSair } from './api.js';
 import { usarDesenho, recarregar, irPara } from './rota.js';
 import { h, icone, campo, marcar, lerForm, botaoSalvar, recado, vazio, botao } from './ui.js';
 import { mostrarProposta } from './formularios.js';
-import { botaoDeVoz, calar } from './voz.js';
+import { botaoDeVoz, calar, mostrarVoz } from './voz.js';
 import { botaoDeFoto } from './foto.js';
 import { telaPainel } from './telas/painel.js';
 import { telaNegocios } from './telas/negocios.js';
@@ -105,6 +105,7 @@ async function iniciar() {
   const e = await api.ver('estado');
   empresa = e.empresa;
   document.title = empresa;
+  mostrarVoz(e.voz);
   if (!e.configurado) primeiraVez(); else if (!e.logado) telaDeSenha(e.nome); else casca();
 }
 

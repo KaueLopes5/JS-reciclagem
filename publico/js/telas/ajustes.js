@@ -1,5 +1,6 @@
 import { api } from '../api.js';
 import { recarregar } from '../rota.js';
+import { mostrarVoz } from '../voz.js';
 import { h, cabeca, bloco, tabela, botao, campo, marcar, lerForm, botaoSalvar, recado, confirmar, janela, botaoVoltar, dataBr, vazio, escolha } from '../ui.js';
 
 const PARTES = [['', 'Empresa e senha'], ['copias', 'Cópia de segurança'], ['assistente', 'Assistente'], ['importar', 'Trazer da planilha'], ['celular', 'Usar no celular'], ['categorias', 'Categorias']];
@@ -20,21 +21,22 @@ const site = (endereco, texto) => h('a', { href: endereco, target: '_blank', rel
 
 /** Voz e foto. A chave é digitada pelo dono e nunca volta para a tela. */
 function blocoDoGroq(g) {
+  mostrarVoz(g.ligada);
   const oQueSai = h('p.suave', {}, 'Com ele ligado, vão para a internet: o que você falar no microfone, as fotos de preço e as frases e perguntas mais difíceis, junto com os nomes de clientes, materiais e funcionários e os números que a resposta precisar. O resto continua só neste computador.');
   const modelos = h('details', {}, h('summary', {}, 'Trocar os modelos'), h('p.suave', {}, 'Só mexa se o sistema avisar que um modelo saiu do ar. Em branco, volta ao normal.'),
     formulario([['texto', 'Entender frases'], ['voz', 'Ouvir'], ['foto', 'Ler foto']].map(([q, nome]) => campo(nome, q, { valor: g.modelos[q] === g.padrao[q] ? '' : g.modelos[q], placeholder: g.padrao[q], classe: 'meio' })), 'Guardar', async (v) => { await api.mudar('groq', { texto: v.texto ?? '', voz: v.voz ?? '', foto: v.foto ?? '' }); recado('Guardado.'); recarregar(); }));
   if (g.ligada) return bloco('Voz e foto (Groq)', null, h('p.aviso.bom', {}, 'Ligado. Já dá para falar no microfone e mandar foto de tabela de preços.'), oQueSai,
     h('div.acoes', {}, botao('Desligar', async () => {
-      if (!(await confirmar('Desligar o Groq?', 'A chave é apagada deste computador. O microfone e a foto param de funcionar até você colocar uma chave de novo.', 'Desligar'))) return;
+      if (!(await confirmar('Desligar o Groq?', 'A chave é apagada deste computador. O microfone e a foto somem da tela até você colocar uma chave de novo.', 'Desligar'))) return;
       try { await api.apagar('groq'); recado('Desligado.'); recarregar(); } catch (e) { recado(e.message, { erro: true }); }
     })), modelos);
-  return bloco('Voz e foto (Groq)', null, h('p', {}, 'Para falar com o sistema e mandar foto de tabela de preços, ele usa o Groq, um serviço da internet com uso grátis até um limite por dia.'),
+  return bloco('Voz e foto pela internet (Groq)', null, h('p', {}, 'Desligado. Serve para falar com o sistema e mandar foto de tabela de preços. Usa o Groq, um serviço da internet com uso grátis até um limite por dia.'), h('details', {}, h('summary', {}, 'Como ligar'),
     h('ol', {}, h('li', {}, 'Entre em ', site('https://console.groq.com/keys', 'console.groq.com/keys'), ' e crie uma conta.'), h('li', {}, 'Clique em "Create API Key", dê um nome e copie a chave. Ela começa com gsk_.'), h('li', {}, 'Cole aqui embaixo.')), oQueSai,
     formulario([campo('Chave do Groq', 'chave', { tipo: 'senha', autocomplete: 'off', ajuda: 'Fica guardada só neste computador, fora das cópias de segurança. Não mande para ninguém.' })], 'Ligar', async (v, f) => {
       if (!v.chave) throw new Error('Cole a chave primeiro.');
       await api.mudar('groq', { chave: v.chave });
       f.reset(); recado('Groq ligado. Aperte o microfone e fale.'); recarregar();
-    }));
+    })));
 }
 
 const telas = {
@@ -77,16 +79,16 @@ const telas = {
         recado('Pronto. O assistente já pode conversar.'); recarregar();
       } catch (erro) { andamento.replaceChildren(h('p.aviso.erro', {}, erro.message)); }
     };
-    if (!e.ligado) return [groq, bloco('Conversa sem internet (Ollama)', null, h('p', {}, 'O Ollama é um programa gratuito que faz o assistente conversar sem usar a internet. Ele não está aberto ou não foi instalado. Não ouve áudio nem lê foto.'),
+    if (!e.ligado) return [bloco('Conversa sem internet (Ollama)', null, h('p', {}, 'O Ollama é um programa gratuito que faz o assistente conversar sem usar a internet. Ele não está aberto ou não foi instalado. Não ouve áudio nem lê foto.'),
       h('ol', {}, h('li', {}, 'Baixe e instale pelo site oficial: ', h('a', { href: 'https://ollama.com/download/windows', target: '_blank', rel: 'noopener noreferrer' }, 'ollama.com'), '.'), h('li', {}, 'Volte aqui e clique em "Já instalei".'), h('li', {}, 'Baixe a inteligência artificial (cerca de 2 GB).')),
-      h('p.suave', {}, 'Pede pelo menos 8 GB de memória. Sem ele, o resto do sistema funciona normalmente.'), h('div.acoes', {}, botao('Já instalei', recarregar)))];
+      h('p.suave', {}, 'Pede pelo menos 8 GB de memória. Sem ele, o resto do sistema funciona normalmente.'), h('div.acoes', {}, botao('Já instalei', recarregar))), groq];
     return [
-      groq,
       bloco('Conversa sem internet (Ollama)', null, h('p.aviso', { classe: e.pronto ? 'bom' : '' }, e.pronto ? `Ligado, usando ${e.modelo}.` : `O Ollama está aberto. Falta baixar o modelo ${e.modelo}.`),
         !e.pronto && h('div.acoes', {}, botao('Baixar agora', () => baixar(e.modelo), { classe: 'cheio' })), andamento),
       bloco('Trocar a inteligência', null, h('p.suave', {}, 'Modelo maior responde melhor e fica mais lento. Se o computador for simples, fique com o llama3.2:3b.'),
         e.modelos.length > 0 && formulario([campo('Modelos que já estão no computador', 'modelo', { tipo: 'lista', valor: e.modelo, opcoes: e.modelos.map((m) => [m, m]) })], 'Usar este', async (v) => { await api.mudar('config', v); recado('Trocado.'); recarregar(); }),
         h('details', {}, h('summary', {}, 'Baixar outro modelo'), formulario([campo('Nome do modelo', 'modelo', { placeholder: 'llama3.1:8b', ajuda: 'Os nomes ficam em ollama.com/library' })], 'Baixar', (v) => { if (!v.modelo) throw new Error('Escreva o nome do modelo.'); return baixar(v.modelo); }))),
+      groq,
     ];
   },
 

@@ -65,7 +65,7 @@ svg.icone { width: 20px; height: 20px; flex: none; fill: none; stroke: currentCo
 .comando .botoes { position: absolute; right: 6px; top: 6px; display: flex; gap: 4px; }
 .comando button { width: 40px; height: 40px; border: 0; border-radius: 7px; background: var(--marca); color: var(--na-marca); display: grid; place-items: center; }
 .comando .camera, .comando .microfone { background: none; color: var(--marca-forte); } .comando :is(.camera, .microfone):hover { background: var(--papel-2); }
-.comando .microfone:disabled { opacity: .5; }
+.comando .microfone:disabled { opacity: .5; } .sem-voz :is(.camera, .microfone) { display: none; } .sem-voz .comando input { padding-right: 60px; }
 .comando .microfone.ouvindo { background: linear-gradient(to top, var(--cobre) calc(var(--volume, 0) * 100%), var(--cobre-claro) 0); color: var(--tinta); }
 ::placeholder { color: var(--tinta-3); opacity: 1; }
 

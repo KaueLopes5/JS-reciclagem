@@ -195,7 +195,7 @@ export async function abrirNegocio(d = {}, falta = []) {
     }
 
     const inicial = d.situacao ?? (d.parcelas ? (d.em_aberto ? 'depois' : 'pago') : 'pago');
-    const parte = campo('Quanto foi pago agora', 'pago_agora', { tipo: 'dinheiro', classe: 'meio' });
+    const parte = campo('Quanto foi pago agora', 'pago_agora', { tipo: 'dinheiro', valor: d.pago_agora, classe: 'meio' });
     const vence = campo('O resto fica para', 'vencimento', { tipo: 'data', valor: d.vencimento ?? d.parcelas?.find((p) => !p.pago_em)?.vencimento ?? somarDias(hoje(), 7), classe: 'meio', falta: falta.includes('vencimento') });
     const forma = formas(d.forma ?? d.parcelas?.[0]?.forma ?? '');
     const situacoes = h('div');
