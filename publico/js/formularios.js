@@ -578,7 +578,7 @@ function mostrarVarios(itens) {
     const [titulo, partes] = p.falta.length ? ['', []] : explicar(p);
     const marca = h('input', { type: 'checkbox', checked: !p.falta.length });
     const el = p.falta.length
-      ? h('div.marcar', {}, h('span', {}, h('b', {}, 'Falta completar: '), p.dados.descricao ?? p.dados.titulo ?? p.dados.material ?? p.dados.contato_novo ?? p.dados.contato ?? p.dados.nome ?? 'um registro', ' ', h('button.limpo', { type: 'button', onclick: () => { el.remove(); abrirPreenchido(p); } }, 'Completar')))
+      ? h('div.marcar', {}, h('span', {}, h('b', {}, 'Falta completar: '), p.dados.descricao ?? p.dados.titulo ?? (p.tipo === 'preco' ? ['preço', ...p.dados.itens.map((i) => i.material), p.dados.contato ?? p.dados.contato_novo].filter(Boolean).join(', ') : null) ?? p.dados.material ?? p.dados.contato_novo ?? p.dados.contato ?? p.dados.nome ?? 'um registro', ' ', h('button.limpo', { type: 'button', onclick: () => { el.remove(); abrirPreenchido(p); } }, 'Completar')))
       : h('label.marcar', {}, marca, h('span', {}, h('b', {}, titulo), h('br'), partes.map(([t, v]) => `${t}: ${v}`).join('. ')));
     return { p, marca, el };
   });

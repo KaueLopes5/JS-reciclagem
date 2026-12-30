@@ -59,7 +59,7 @@ svg.icone { width: 20px; height: 20px; flex: none; fill: none; stroke: currentCo
 .embaixo { display: none; }
 
 .comando { max-width: 1180px; margin: 0 auto 28px; position: relative; }
-.comando input { width: 100%; height: 52px; padding: 0 146px 0 48px; border: 1.5px solid var(--linha-forte); border-radius: 10px; background: var(--papel); font-size: 17px; }
+.comando input { width: 100%; height: 52px; padding: 0 146px 0 48px; border: 1.5px solid var(--linha-forte); border-radius: 10px; background: var(--papel); font-size: 17px; text-overflow: ellipsis; }
 .comando input:focus { outline: 3px solid var(--marca); outline-offset: -1px; border-color: transparent; }
 .comando > .icone { position: absolute; left: 16px; top: 16px; color: var(--marca-forte); pointer-events: none; }
 .comando .botoes { position: absolute; right: 6px; top: 6px; display: flex; gap: 4px; }
@@ -230,7 +230,7 @@ dialog:has(.com-foto) { width: min(1080px, calc(100vw - 24px)); } .com-foto { di
   .bloco { padding: 16px; } .rolagem { margin: 0 -16px; padding: 0 16px; } .recados { bottom: 84px; }
   .formulario > .meio, .formulario > .terco { grid-column: span 6; } .formulario > .meio.fica { grid-column: span 3; }
   .com-foto { grid-template-columns: minmax(0, 1fr); } .com-foto > img { position: static; max-height: 38vh; }
-  .linha-item.so-preco { grid-template-columns: minmax(0, 1fr) 124px 40px; } .linha-item.so-preco > .redondo { grid-row: 1; } .linha-item.so-preco > .campo:first-child { grid-column: auto; }
+  .linha-item.so-preco { grid-template-columns: minmax(0, 1fr) 40px; } .linha-item.so-preco > .redondo { grid-column: 2; }
   .linha-item:not(.so-preco) { grid-template-columns: 1fr 1fr 40px; } .linha-item > .campo:first-child { grid-column: 1 / -1; } .linha-item > .total { grid-column: 1 / 3; grid-row: 3; min-height: 30px; } .linha-item > .redondo { grid-row: 2; grid-column: 3; }
   .dia { min-height: 58px; padding: 4px; } .dia .item { font-size: 0; padding: 0; height: 6px; } .some { display: none; } .so-celular { display: block; } th, td { padding-right: 8px; } td { font-size: 15px; }
   .porta { grid-template-columns: 1fr; grid-template-rows: auto 1fr; } .porta .capa { padding: 26px 20px; } .porta .capa img { width: 52px; } .porta form { align-self: start; }
